@@ -1,0 +1,459 @@
+(() => {
+'use strict';
+
+/* Standalone runtime providing window.claude.use(...) over IndexedDB and the Anthropic Messages API. */
+
+const SETTINGS_KEY = 'herbarium.settings';
+const DB_NAME = 'herbarium';
+const DB_VERSION = 1;
+const GARDEN_ID = 'default';
+const API_URL = 'https://api.anthropic.com/v1/messages';
+const API_VERSION = '2023-06-01';
+const DEFAULT_MODEL = 'claude-sonnet-5-5';
+const MODELS = [
+  {id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5'},
+  {id: 'claude-opus-5-5', label: 'Claude Opus 5.5'},
+  {id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5'}
+];
+
+const clone = o => JSON.parse(JSON.stringify(o));
+let urlDemoActive = new URLSearchParams(location.search).has('demo');
+
+/* ---------- settings (localStorage only) ---------- */
+function readSettings() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    const model = MODELS.some(m => m.id === raw.model) ? raw.model : DEFAULT_MODEL;
+    return {
+      apiKey: typeof raw.apiKey === 'string' ? raw.apiKey : '',
+      model,
+      demo: !!raw.demo
+    };
+  } catch (_) {
+    return {apiKey: '', model: DEFAULT_MODEL, demo: false};
+  }
+}
+
+function writeSettings(patch) {
+  const next = {...readSettings(), ...patch};
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); } catch (_) {}
+  return next;
+}
+
+const isDemo = () => urlDemoActive || !!readSettings().demo;
+
+/* ---------- IndexedDB + in-memory collection cache ---------- */
+let idb = null;
+let readyPromise = null;
+const collections = new Map(); // collection -> Map<id, obj>
+const collSubs = new Map();    // collection -> Set<fn>
+const docSubs = new Map();     // "collection/id" -> Set<fn>
+const photoURLs = new Map();   // photoId -> objectURL
+
+function collMap(name) {
+  let m = collections.get(name);
+  if (!m) { m = new Map(); collections.set(name, m); }
+  return m;
+}
+
+function idbErr(err) {
+  const name = err?.name || err?.target?.error?.name || '';
+  if (name === 'QuotaExceededError') return {code: 'quota_exceeded', storage: true};
+  return {code: 'unavailable', storage: true};
+}
+
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('gardens')) {
+        db.createObjectStore('gardens', {keyPath: 'id'});
+      }
+      if (!db.objectStoreNames.contains('docs')) {
+        const docs = db.createObjectStore('docs', {keyPath: ['gardenId', 'collection', 'id']});
+        docs.createIndex('by_collection', ['gardenId', 'collection']);
+        docs.createIndex('by_garden', 'gardenId');
+      }
+      if (!db.objectStoreNames.contains('photos')) {
+        const photos = db.createObjectStore('photos', {keyPath: 'id'});
+        photos.createIndex('by_garden', 'gardenId');
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(idbErr(req.error));
+  });
+}
+
+function reqPromise(req) {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(idbErr(req.error));
+  });
+}
+
+function txDone(tx) {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(idbErr(tx.error));
+    tx.onerror = () => reject(idbErr(tx.error));
+  });
+}
+
+function initStorage() {
+  if (readyPromise) return readyPromise;
+  readyPromise = (async () => {
+    try { navigator.storage?.persist?.().catch(() => {}); } catch (_) {}
+    idb = await openDB();
+
+    // Seed single default garden record for Milestone 1 (ready for Milestones 2-3).
+    const gTx = idb.transaction('gardens', 'readwrite');
+    const gStore = gTx.objectStore('gardens');
+    const existing = await reqPromise(gStore.get(GARDEN_ID));
+    if (!existing) {
+      const now = new Date().toISOString();
+      gStore.put({id: GARDEN_ID, name: 'Blackheath Herbarium', place: 'Blackheath, Blue Mountains NSW', climate: '', createdAt: now, lastOpened: now, archived: false});
+    }
+    await txDone(gTx);
+
+    // Preload all documents and photo URLs for the active garden before app.js renders.
+    const rTx = idb.transaction(['docs', 'photos'], 'readonly');
+    const [docRows, photoRows] = await Promise.all([
+      reqPromise(rTx.objectStore('docs').index('by_garden').getAll(GARDEN_ID)),
+      reqPromise(rTx.objectStore('photos').index('by_garden').getAll(GARDEN_ID))
+    ]);
+
+    collections.clear();
+    for (const row of docRows) {
+      collMap(row.collection).set(row.id, row.data);
+    }
+
+    for (const url of photoURLs.values()) { try { URL.revokeObjectURL(url); } catch (_) {} }
+    photoURLs.clear();
+    for (const row of photoRows) {
+      if (row.blob) photoURLs.set(row.id, URL.createObjectURL(row.blob));
+    }
+  })();
+  return readyPromise;
+}
+
+window.photoURL = id => (id && photoURLs.get(id)) || '';
+
+function makeCollSnap(coll) {
+  const m = collMap(coll);
+  const docs = [...m.entries()].map(([id, data]) => ({id, exists: true, data: () => clone(data)}));
+  return {docs, size: docs.length, empty: !docs.length, metadata: {fromCache: false}};
+}
+
+function makeDocSnap(coll, id) {
+  const m = collMap(coll);
+  const exists = m.has(id);
+  return {exists, id, data: () => (exists ? clone(m.get(id)) : undefined)};
+}
+
+function notify(coll, id) {
+  const dSet = docSubs.get(coll + '/' + id);
+  if (dSet) {
+    const snap = makeDocSnap(coll, id);
+    for (const fn of [...dSet]) fn(snap);
+  }
+  const cSet = collSubs.get(coll);
+  if (cSet) {
+    const snap = makeCollSnap(coll);
+    for (const fn of [...cSet]) fn(snap);
+  }
+}
+
+async function idbPutDoc(coll, id, data) {
+  const tx = idb.transaction('docs', 'readwrite');
+  tx.objectStore('docs').put({gardenId: GARDEN_ID, collection: coll, id, data});
+  await txDone(tx);
+}
+
+async function idbDeleteDoc(coll, id) {
+  const tx = idb.transaction('docs', 'readwrite');
+  tx.objectStore('docs').delete([GARDEN_ID, coll, id]);
+  await txDone(tx);
+}
+
+function docRef(coll, id) {
+  const key = coll + '/' + id;
+  return {
+    async set(obj) {
+      await initStorage();
+      const data = clone(obj);
+      await idbPutDoc(coll, id, data);
+      collMap(coll).set(id, data);
+      notify(coll, id);
+    },
+    async delete() {
+      await initStorage();
+      await idbDeleteDoc(coll, id);
+      collMap(coll).delete(id);
+      notify(coll, id);
+    },
+    onSnapshot(next, onError) {
+      let set = docSubs.get(key);
+      if (!set) { set = new Set(); docSubs.set(key, set); }
+      set.add(next);
+      try { next(makeDocSnap(coll, id)); } catch (e) { onError?.(e); }
+      return () => { set.delete(next); };
+    }
+  };
+}
+
+const dbApi = {
+  collection(coll) {
+    return {
+      doc: id => docRef(coll, id),
+      onSnapshot(next, onError) {
+        let set = collSubs.get(coll);
+        if (!set) { set = new Set(); collSubs.set(coll, set); }
+        set.add(next);
+        try { next(makeCollSnap(coll)); } catch (e) { onError?.(e); }
+        return () => { set.delete(next); };
+      }
+    };
+  },
+  doc(path) {
+    const parts = String(path).split('/');
+    const id = parts.pop();
+    const coll = parts.join('/');
+    return docRef(coll, id);
+  }
+};
+
+/* ---------- photos (assets) ---------- */
+const assetsApi = {
+  async upload(blob, opts = {}) {
+    await initStorage();
+    const id = 'ph' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const rec = {id, gardenId: GARDEN_ID, blob, type: opts.type || blob.type || 'image/jpeg', createdAt: new Date().toISOString()};
+    const tx = idb.transaction('photos', 'readwrite');
+    tx.objectStore('photos').put(rec);
+    await txDone(tx);
+    photoURLs.set(id, URL.createObjectURL(blob));
+    return {id};
+  },
+  async delete(id) {
+    if (!id) return;
+    await initStorage();
+    const tx = idb.transaction('photos', 'readwrite');
+    tx.objectStore('photos').delete(id);
+    await txDone(tx);
+    const url = photoURLs.get(id);
+    if (url) { try { URL.revokeObjectURL(url); } catch (_) {} photoURLs.delete(id); }
+  }
+};
+
+/* ---------- Anthropic Messages API (sample) ---------- */
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => {
+      const s = String(r.result || '');
+      const i = s.indexOf(',');
+      resolve(i >= 0 ? s.slice(i + 1) : s);
+    };
+    r.onerror = () => reject({code: 'image_rejected'});
+    r.readAsDataURL(blob);
+  });
+}
+
+function mapHttpError(status, bodyText) {
+  if (status === 401 || status === 403) return {code: 'bad_key'};
+  if (status === 429) return {code: 'rate_limited'};
+  if (status === 400 && /image|media_type|base64|vision/i.test(bodyText || '')) return {code: 'image_rejected'};
+  return {code: 'unavailable'};
+}
+
+async function callAnthropic(payload, {apiKey, signal}) {
+  let res;
+  try {
+    res = await fetch(API_URL, {
+      method: 'POST',
+      headers: {
+        'x-api-key': apiKey,
+        'anthropic-version': API_VERSION,
+        'content-type': 'application/json',
+        'anthropic-dangerous-direct-browser-access': 'true'
+      },
+      body: JSON.stringify(payload),
+      signal
+    });
+  } catch (e) {
+    if (e?.name === 'AbortError' || signal?.aborted) throw {code: 'cancelled'};
+    throw {code: 'unavailable'};
+  }
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    throw mapHttpError(res.status, txt);
+  }
+  return res;
+}
+
+function parseJsonReply(raw) {
+  const cleaned = String(raw || '').replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
+  if (!cleaned) throw {code: 'empty_completion'};
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start < 0 || end <= start) throw {code: 'invalid_json'};
+  try {
+    return JSON.parse(cleaned.slice(start, end + 1));
+  } catch (_) {
+    throw {code: 'invalid_json'};
+  }
+}
+
+async function sampleStream(prompt, opts = {}) {
+  if (isDemo()) return window.herbariumDemo.ask(prompt, opts);
+  const {apiKey, model} = readSettings();
+  if (!apiKey.trim()) throw {code: 'no_key'};
+  const res = await callAnthropic({
+    model,
+    max_tokens: 2000,
+    stream: true,
+    messages: [{role: 'user', content: prompt}]
+  }, {apiKey: apiKey.trim(), signal: opts.signal});
+
+  if (!res.body) throw {code: 'unavailable'};
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  let text = '';
+  let stopReason = '';
+
+  try {
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, {stream: true});
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        let ev;
+        try { ev = JSON.parse(payload); } catch (_) { continue; }
+        if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && typeof ev.delta.text === 'string') {
+          text += ev.delta.text;
+          opts.onText?.({text});
+        } else if (ev.type === 'message_delta' && ev.delta?.stop_reason) {
+          stopReason = ev.delta.stop_reason;
+        } else if (ev.type === 'error') {
+          const et = ev.error?.type || '';
+          if (et === 'rate_limit_error') throw {code: 'rate_limited', text};
+          if (et === 'authentication_error' || et === 'permission_error') throw {code: 'bad_key', text};
+          throw {code: 'unavailable', text};
+        }
+      }
+    }
+  } catch (e) {
+    if (e?.name === 'AbortError' || opts.signal?.aborted) throw {code: 'cancelled', text};
+    if (e?.code) throw e;
+    throw {code: 'unavailable', text};
+  }
+
+  if (stopReason === 'refusal') throw {code: 'refused', text};
+  if (!text.trim()) throw {code: 'empty_completion'};
+  return {text, truncated: stopReason === 'max_tokens'};
+}
+
+async function sampleJson(prompt, opts = {}) {
+  if (isDemo()) return window.herbariumDemo.json(prompt, opts);
+  const {apiKey, model} = readSettings();
+  if (!apiKey.trim()) throw {code: 'no_key'};
+
+  const imgs = opts.images ? [].concat(opts.images) : [];
+  const content = [];
+  for (const blob of imgs) {
+    const data = await blobToBase64(blob);
+    content.push({type: 'image', source: {type: 'base64', media_type: 'image/jpeg', data}});
+  }
+  content.push({type: 'text', text: prompt + '\n\nReply with one JSON object only, with no code fences and no commentary.'});
+
+  const res = await callAnthropic({
+    model,
+    max_tokens: 8000,
+    messages: [{role: 'user', content}]
+  }, {apiKey: apiKey.trim(), signal: opts.signal});
+
+  let data;
+  try { data = await res.json(); } catch (_) { throw {code: 'invalid_json'}; }
+  if (data?.stop_reason === 'refusal') throw {code: 'refused'};
+  const raw = Array.isArray(data?.content) ? data.content.filter(b => b.type === 'text').map(b => b.text).join('') : '';
+  if (!raw.trim()) throw {code: 'empty_completion'};
+  return parseJsonReply(raw);
+}
+
+const sampleApi = Object.assign(sampleStream, {
+  json: sampleJson,
+  limits: async () => ({images: {maxCount: 3}})
+});
+
+/* ---------- user & downloads ---------- */
+const userApi = {
+  can: async cap => cap === 'data.write'
+};
+
+const downloadsApi = {
+  async save({filename, data}) {
+    const blob = data instanceof Blob ? data : new Blob([String(data ?? '')], {type: 'application/octet-stream'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename || 'download';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 10000);
+    return {status: 'saved'};
+  }
+};
+
+/* ---------- Settings helper for UI ---------- */
+window.herbariumSettings = {
+  models: MODELS,
+  get: () => ({...readSettings(), demo: isDemo()}),
+  isDemo,
+  setApiKey(key) { return writeSettings({apiKey: String(key || '').trim()}); },
+  forgetApiKey() { return writeSettings({apiKey: ''}); },
+  setModel(model) {
+    const valid = MODELS.some(m => m.id === model) ? model : DEFAULT_MODEL;
+    return writeSettings({model: valid});
+  },
+  setDemo(on) {
+    urlDemoActive = false;
+    return writeSettings({demo: !!on});
+  },
+  async testKey(key, model) {
+    const k = String(key ?? readSettings().apiKey).trim();
+    if (!k) throw {code: 'no_key'};
+    const m = MODELS.some(x => x.id === model) ? model : readSettings().model;
+    await callAnthropic({
+      model: m,
+      max_tokens: 1,
+      messages: [{role: 'user', content: 'Hi'}]
+    }, {apiKey: k});
+    return true;
+  },
+  async storageEstimate() {
+    if (!navigator.storage?.estimate) return null;
+    try { return await navigator.storage.estimate(); } catch (_) { return null; }
+  }
+};
+
+/* ---------- window.claude.use ---------- */
+window.claude = {
+  async use(name) {
+    if (name === 'db') { await initStorage(); return dbApi; }
+    if (name === 'assets') { await initStorage(); return assetsApi; }
+    if (name === 'sample') return sampleApi;
+    if (name === 'user') return userApi;
+    if (name === 'downloads') return downloadsApi;
+    return null;
+  }
+};
+})();
