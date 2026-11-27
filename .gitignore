@@ -1,0 +1,9 @@
+# Personal garden data: never commit
+data/
+*-backup-*.json
+!samples/*.json
+
+# Local settings and editor files
+.env
+.DS_Store
+Thumbs.db
