@@ -294,7 +294,7 @@ function upgradeImages() {
 function photosOf(p) {
   if (p._items) return p._items.map(x => ({thumb:x.url, full:''}));
   const ph = arr(p.photos);
-  if (ph.length) return ph.map((x, i) => ({thumb: i === 0 ? (p.thumb || '') : '', full: photoURL(x.id)}));
+  if (ph.length) return ph.map((x, i) => ({thumb: i === 0 ? (p.thumb || '') : '', full: photoURL(x.id)})).filter(x => x.thumb || x.full);
   return p.thumb ? [{thumb:p.thumb, full:''}] : [];
 }
 
@@ -510,8 +510,8 @@ function sugHTML(bed, s, i) {
     ${S.canWrite ? `<button class="btn ${s.wish ? '' : 'ghost'} sm" type="button" data-act="wish" data-bed="${esc(bed.id)}" data-i="${i}" aria-pressed="${!!s.wish}">${s.wish ? '✓ On the wish list' : 'Add to wish list'}</button>` : ''}</div>`;
 }
 function bedHTML(b) {
-  const r = b.reading || {};
-  return `<article class="bed"><div class="top">${b.thumb || b.photo ? imgTag(b.thumb || '', b.photo ? photoURL(b.photo.id) : '', 'The garden section') : ''}
+  const r = b.reading || {}, bFull = b.photo ? photoURL(b.photo.id) : '';
+  return `<article class="bed"><div class="top">${b.thumb || bFull ? imgTag(b.thumb || '', bFull, 'The garden section') : ''}
     <div><h3>${esc(b.title || 'Garden section')}</h3><p class="mono muted">${esc(fmtDate(b.createdAt))}${zoneOf(b.zoneId) ? ' · ' + esc(zoneLabel(zoneOf(b.zoneId))) : ''}${b.note ? ' · “' + esc(b.note) + '”' : ''}</p>
       <div class="reading">${b.mismatch ? '<p class="err" style="margin:0">The two photos didn’t look like the same spot, so these ideas are for the main view only.</p>' : ''}${r.area ? `<p><strong>Planning for.</strong> ${esc(r.area)}</p>` : ''}${r.light ? `<p><strong>Light.</strong> ${esc(r.light)}</p>` : ''}${r.conditions ? `<p><strong>Conditions.</strong> ${esc(r.conditions)}</p>` : ''}${arr(r.seen).length ? `<p><strong>Already there.</strong> ${esc(r.seen.join(', '))}</p>` : ''}${r.style ? `<p><strong>Character.</strong> ${esc(r.style)}</p>` : ''}</div></div></div>
     <div class="sugs">${arr(b.suggestions).map((s, i) => sugHTML(b, s, i)).join('')}</div>
@@ -647,8 +647,10 @@ function planPanelHTML() {
 function savedPlanHTML(zs) {
   const all = zs.map((z, i) => ({key:z.id, n:i + 1, x:z.x, y:z.y, name:z.name, on: typeof z.x === 'number' && typeof z.y === 'number'}));
   const off = all.filter(z => !z.on);
+  const pFull = S.plan.photo?.id ? photoURL(S.plan.photo.id) : '';
+  const pImg = S.plan.thumb || pFull ? imgTag(S.plan.thumb || '', pFull, 'Site plan of the garden') : '<div class="nophoto">Site plan photo unavailable</div>';
   return `<div class="tools"><h2>The plan</h2></div>
-    <div class="planwrap mini" role="button" tabindex="0" data-act="pv-open" data-kind="zone" aria-label="Open the plan to select a zone or move its marker">${imgTag(S.plan.thumb || '', S.plan.photo?.id ? photoURL(S.plan.photo.id) : '', 'Site plan of the garden')}${pinsHTML(all.filter(z => z.on), 'zone')}</div>
+    <div class="planwrap mini" role="button" tabindex="0" data-act="pv-open" data-kind="zone" aria-label="Open the plan to select a zone or move its marker">${pImg}${pinsHTML(all.filter(z => z.on), 'zone')}</div>
     <p class="muted" style="font-size:var(--t-sm);margin-top:10px;max-width:65ch">Tap the plan to open it full screen. There you can select a zone from a list, open it${S.canWrite ? ', or move its marker' : ''}.</p>
     ${S.canWrite ? `
     ${off.length ? `<div class="row" style="margin-top:10px">${off.map(z => `<button class="chipbtn" type="button" data-act="pin-place" data-id="${esc(z.key)}">Put ${z.n}, ${esc(z.name)}, on the plan</button>`).join('')}</div>` : ''}
@@ -926,7 +928,8 @@ function renderViewer() {
   const pins = viewerPins(), sel = pins.find(p => p.key === v.sel) || null;
   if (!sel) { v.sel = null; v.moving = false; }
   const old = $('.pv-stage', dlg), sl = old ? old.scrollLeft : 0, st = old ? old.scrollTop : 0;
-  const img = v.kind === 'draft' ? `<img src="${esc(S.planDraft.item.url)}" alt="Your site plan">` : imgTag(S.plan.thumb || '', S.plan.photo?.id ? photoURL(S.plan.photo.id) : '', 'Site plan of the garden');
+  const pFull = S.plan?.photo?.id ? photoURL(S.plan.photo.id) : '';
+  const img = v.kind === 'draft' ? `<img src="${esc(S.planDraft.item.url)}" alt="Your site plan">` : (S.plan.thumb || pFull ? imgTag(S.plan.thumb || '', pFull, 'Site plan of the garden') : '<div class="nophoto">Site plan photo unavailable</div>');
   dlg.innerHTML = `<div class="pv">
     <div class="pv-bar"><h2>The plan</h2><span class="row"><button class="btn ghost sm" type="button" data-act="pv-zoom" data-d="-1" aria-label="Zoom out" ${v.zoom <= 1 ? 'disabled' : ''}>−</button><span class="mono">${Math.round(v.zoom * 100)}%</span><button class="btn ghost sm" type="button" data-act="pv-zoom" data-d="1" aria-label="Zoom in" ${v.zoom >= 5 ? 'disabled' : ''}>+</button><button class="btn sm" type="button" data-act="pv-close">Done</button></span></div>
     <div class="pv-stage"><div class="planwrap big${v.moving ? ' moving' : ''}" data-act="pv-place" style="width:${v.zoom * 100}%${v.ratio ? ';aspect-ratio:' + v.ratio : ''}">${img}${pinsHTML(pins.filter(p => p.on).map(p => ({...p, cls: sel ? (p.key === sel.key ? 'sel' : 'dim') : ''})), v.kind)}</div></div>
@@ -958,6 +961,10 @@ function photoIdsIn(o, out = new Set()) {
 }
 const blobToDataURL = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
 async function photoData(id) {
+  try {
+    const b = await window.herbariumStorage?.getPhotoBlob(id);
+    if (b && b.size) return await blobToDataURL(b);
+  } catch (_) {}
   const url = photoURL(id);
   if (!url) return null;
   try { const r = await fetch(url); if (r.ok) { const b = await r.blob(); if (b.size && /^image\//.test(b.type || 'image/')) return await blobToDataURL(b); } } catch (_) {}
@@ -972,21 +979,26 @@ async function downloadBackup() {
   if (S.backingUp || !S.downloads) return;
   S.backingUp = true; const btn = $('#backup-btn'); if (btn) btn.disabled = true;
   try {
-    const data = {format: BACKUP_FORMAT, version: 1, exportedAt: new Date().toISOString(),
-      garden: clone(S.garden), plan: S.plan ? clone(S.plan) : null,
-      zones: S.zones.map(clone), plants: S.plants.map(clone), beds: S.beds.map(clone), photos: {}, missingPhotos: []};
-    const ids = [...photoIdsIn([data.plan, data.zones, data.plants, data.beds])];
+    const gRec = await window.herbariumStorage?.getActiveGarden().catch(() => null);
+    const plan = S.plan ? clone(S.plan) : null;
+    const zones = S.zones.map(clone), plants = S.plants.map(clone), beds = S.beds.map(clone);
+    const photos = {}, missingPhotos = [];
+    const ids = [...photoIdsIn([plan, zones, plants, beds])];
     let done = 0;
     for (const id of ids) {
       backupStatus(`Gathering photos, ${done} of ${ids.length}…`);
       const d = await photoData(id);
-      if (d) data.photos[id] = d; else data.missingPhotos.push(id);
+      if (d) photos[id] = d; else missingPhotos.push(id);
       done++;
     }
     backupStatus('Preparing the file…');
+    const data = window.herbariumBackup
+      ? window.herbariumBackup.buildBackupObject({gardenMeta: clone(S.garden), gardenRecord: gRec, plan, zones, plants, beds, photos, missingPhotos})
+      : {format: BACKUP_FORMAT, version: 1, exportedAt: new Date().toISOString(), garden: clone(S.garden), plan, zones, plants, beds, photos, missingPhotos};
     const blob = new Blob([JSON.stringify(data)], {type: 'application/json'});
     const name = (str(S.garden.name) || 'herbarium').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'herbarium';
     await S.downloads.save({filename: `${name}-backup-${todayISO()}.json`, data: blob});
+    await window.herbariumStorage?.recordLastBackup(new Date().toISOString()).catch(() => {});
     const mb = (blob.size / 1048576).toFixed(1);
     backupStatus(data.missingPhotos.length ? `Saved (${mb} MB). ${data.missingPhotos.length} ${data.missingPhotos.length === 1 ? 'photo' : 'photos'} couldn’t be read and ${data.missingPhotos.length === 1 ? 'isn’t' : 'aren’t'} in the file.` : `Saved, ${mb} MB with ${ids.length} ${ids.length === 1 ? 'photo' : 'photos'}.`);
   } catch (e) {
@@ -994,6 +1006,114 @@ async function downloadBackup() {
     backupStatus(c === 'declined' ? 'Download cancelled.' : c === 'rate_limited' ? 'Another download is waiting for an answer. Try again in a moment.' : c === 'too_large' ? 'The backup is too large to save here.' : 'The download didn’t work in this view.');
   }
   S.backingUp = false; if (btn) btn.disabled = false;
+}
+
+/* ---------- backup import ---------- */
+S.imp = null;
+function importStatus(t) { const el = $('#import-status'); if (el) el.textContent = t; }
+function plural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
+function impCountsHTML(c) {
+  const parts = [
+    `<span><b>${c.plants}</b> ${c.plants === 1 ? 'plant' : 'plants'}</span>`,
+    `<span><b>${c.zones}</b> ${c.zones === 1 ? 'zone' : 'zones'}</span>`,
+    c.subAreas ? `<span><b>${c.subAreas}</b> ${c.subAreas === 1 ? 'sub-area' : 'sub-areas'}</span>` : '',
+    `<span><b>${c.beds}</b> ${c.beds === 1 ? 'planting idea' : 'planting ideas'}</span>`,
+    c.hasPlan ? '<span><b>Site plan</b> included</span>' : '',
+    `<span><b>${c.photos}</b> ${c.photos === 1 ? 'photo' : 'photos'}</span>`,
+    c.missingPhotos ? `<span><b>${c.missingPhotos}</b> missing ${c.missingPhotos === 1 ? 'photo' : 'photos'}</span>` : ''
+  ].filter(Boolean);
+  return `<div class="imp-counts">${parts.join('')}</div>`;
+}
+function renderImportDialog() {
+  const dlg = $('#import-dlg'), imp = S.imp;
+  if (!dlg || !imp) return;
+  const open = () => { if (!dlg.open) { dlg.showModal ? dlg.showModal() : dlg.setAttribute('open', ''); } };
+  if (imp.error && !imp.parsed) {
+    dlg.innerHTML = `<h2 id="import-h">Import a backup</h2>
+      <p class="err" role="alert">${esc(imp.error)}</p>
+      <div class="row" style="margin-top:18px"><button class="btn ghost" type="button" data-act="import-pick">Choose another file</button><button class="btn ghost" type="button" data-act="import-close">Close</button></div>`;
+    open(); return;
+  }
+  const entries = imp.parsed.entries, multi = entries.length > 1;
+  const hasClash = i => {
+    const nm = str(imp.names[i]).toLowerCase();
+    return !!nm && imp.existingNames.has(nm);
+  };
+  const body = multi
+    ? `<p class="muted" style="font-size:var(--t-sm)">This library file holds ${entries.length} gardens. Each will be imported as a new garden.</p>
+       <div class="imp-list">${entries.map((e, i) => `<div class="imp-item">
+         <div class="field" style="margin-bottom:6px"><label for="imp-name-${i}">Garden ${i + 1} name</label><input id="imp-name-${i}" type="text" maxlength="60" data-bind="imp-name" data-i="${i}" value="${esc(imp.names[i])}" ${imp.busy ? 'disabled' : ''}></div>
+         <p class="imp-warn" id="imp-clash-${i}" ${hasClash(i) ? '' : 'hidden'}>A garden with this name already exists — you can rename it here.</p>
+         ${impCountsHTML(e.counts)}
+       </div>`).join('')}</div>`
+    : (() => {
+        const e = entries[0], c = e.counts;
+        return `<div class="field"><label for="imp-name-0">Garden name</label><input id="imp-name-0" type="text" maxlength="60" data-bind="imp-name" data-i="0" value="${esc(imp.names[0])}" ${imp.busy ? 'disabled' : ''}>
+          <p class="imp-warn" id="imp-clash-0" ${hasClash(0) ? '' : 'hidden'}>A garden with this name already exists — you can rename it here.</p></div>
+          <div class="imp-summary">
+            ${e.place ? `<p class="mono muted">${esc(e.place)}</p>` : ''}
+            ${impCountsHTML(c)}
+            ${c.missingPhotos ? `<p class="imp-note">${plural(c.missingPhotos, 'photo wasn’t', 'photos weren’t')} included in the backup. Those entries will show a thumbnail or a pressed sprig instead.</p>` : ''}
+          </div>`;
+      })();
+  dlg.innerHTML = `<h2 id="import-h">Import a backup</h2>
+    ${body}
+    <p class="imp-note">Importing creates a new garden and never overwrites an existing one.</p>
+    ${imp.error ? `<p class="err" role="alert">${esc(imp.error)}</p>` : ''}
+    <div class="row" style="margin-top:16px">
+      <button class="btn" type="button" data-act="import-run" ${imp.busy ? 'disabled' : ''}>${imp.busy ? 'Importing…' : (multi ? `Import ${entries.length} gardens` : 'Import')}</button>
+      <button class="btn ghost" type="button" data-act="import-close" ${imp.busy ? 'disabled' : ''}>Cancel</button>
+      <span id="import-status" class="muted" role="status">${esc(imp.status || '')}</span>
+    </div>`;
+  open();
+}
+async function openImportFile(file) {
+  if (!file || !window.herbariumBackup) return;
+  const gDlg = $('#garden-dlg');
+  if (gDlg?.open) gDlg.close();
+  S.imp = {fileName: file.name, parsed: null, names: [], existingNames: new Set(), error: '', busy: false, status: ''};
+  let text;
+  try { text = await file.text(); }
+  catch (_) { S.imp.error = 'Couldn’t read that file. Try choosing it again.'; renderImportDialog(); return; }
+  const res = window.herbariumBackup.parseBackupText(text);
+  if (!res.ok) { S.imp.error = res.error; renderImportDialog(); return; }
+  const existing = await window.herbariumStorage?.listGardens().catch(() => []) || [];
+  S.imp.parsed = res;
+  S.imp.names = res.entries.map(e => e.name);
+  S.imp.existingNames = new Set(existing.map(g => str(g.name).toLowerCase()).filter(Boolean));
+  renderImportDialog();
+}
+async function runImport() {
+  const imp = S.imp;
+  if (!imp || !imp.parsed || imp.busy || !window.herbariumBackup || !window.herbariumStorage) return;
+  imp.busy = true; imp.error = ''; imp.status = 'Preparing import…';
+  renderImportDialog();
+  const entries = imp.parsed.entries;
+  const createdIds = [];
+  try {
+    for (let i = 0; i < entries.length; i++) {
+      const label = entries.length > 1 ? `Garden ${i + 1} of ${entries.length}: ` : '';
+      importStatus(`${label}Preparing…`);
+      const prepared = window.herbariumBackup.prepareGardenImport(entries[i].raw, imp.names[i]);
+      await window.herbariumStorage.importGarden(prepared, (done, total) => {
+        importStatus(total ? `${label}Importing photos, ${done} of ${total}…` : `${label}Saving…`);
+      });
+      createdIds.push(prepared.gardenId);
+    }
+    window.herbariumStorage.setActiveGardenId(createdIds[0]);
+    location.hash = 'catalogue';
+    location.reload();
+  } catch (e) {
+    for (const gid of createdIds) {
+      await window.herbariumStorage.deleteGardenData(gid).catch(() => {});
+    }
+    imp.busy = false;
+    imp.status = '';
+    imp.error = e?.code === 'quota_exceeded'
+      ? 'Not enough browser storage space for this backup. Free some space and try again.'
+      : 'The import couldn’t finish. Nothing was changed.';
+    renderImportDialog();
+  }
 }
 
 /* ---------- actions ---------- */
@@ -1169,6 +1289,9 @@ const ACT = {
   'zone-plan': () => { const z = curZone(); if (!z) return; S.bed = {...freshBed(), zoneId: z.id}; location.hash = 'ideas'; },
   garden: () => { $('#g-name').value = S.garden.name; $('#g-place').value = S.garden.place; $('#g-climate').value = S.garden.climate; const d = $('#garden-dlg'); ['g-name','g-place','g-climate'].forEach(id => { $('#' + id).disabled = !S.canWrite; }); $('#backup-wrap').hidden = !S.downloads || !S.db; if (!S.backingUp) backupStatus(''); d.showModal ? d.showModal() : d.setAttribute('open', ''); },
   backup: downloadBackup,
+  'import-pick': () => { if (S.imp?.busy) return; $('#pick-import')?.click(); },
+  'import-run': runImport,
+  'import-close': () => { if (S.imp?.busy) return; S.imp = null; $('#import-dlg')?.close(); },
   'garden-close': () => $('#garden-dlg').close(),
   'garden-save': async () => {
     const g = {name: $('#g-name').value.trim() || GARDEN0.name, place: $('#g-place').value.trim() || GARDEN0.place, climate: $('#g-climate').value.trim() || GARDEN0.climate};
@@ -1264,6 +1387,7 @@ const BIND = {
   'zone-new': v => { S.zoneNew = v; }, 'sub-new': v => { S.subNew = v; }, 'sub-n': v => { S.subN = v; },
   'z-parent': v => { const f = zformFor(); if (f) f.parentId = v; },
   'z-name': v => { const f = zformFor(); if (f) f.name = v; }, 'z-aspect': v => { const f = zformFor(); if (f) f.aspect = v; }, 'z-notes': v => { const f = zformFor(); if (f) f.notes = v; },
+  'imp-name': (v, el) => { if (!S.imp) return; const i = +el.dataset.i; S.imp.names[i] = v; const w = $('#imp-clash-' + i); if (w) w.hidden = !(str(v).toLowerCase() && S.imp.existingNames.has(str(v).toLowerCase())); },
   assign: (v, el) => assignZone(el.dataset.id, v)
 };
 document.addEventListener('click', e => { const t = e.target.closest('[data-act]'); if (t && !t.disabled && ACT[t.dataset.act]) ACT[t.dataset.act](t, e); });
@@ -1276,6 +1400,8 @@ $('#pick-health').addEventListener('change', e => { const f = [...e.target.files
 $('#pick-bed').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; addBedFile(f); });
 $('#pick-plan').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; addPlanFile(f); });
 $('#pick-zone').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; zonePhotos(f); });
+$('#pick-import')?.addEventListener('change', e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) openImportFile(f); });
+$('#import-dlg')?.addEventListener('cancel', e => { if (S.imp?.busy) e.preventDefault(); else S.imp = null; });
 document.addEventListener('dragover', e => { const z = e.target.closest?.('[data-drop]'); if (z) { e.preventDefault(); z.classList.add('over'); } });
 document.addEventListener('dragleave', e => { e.target.closest?.('[data-drop]')?.classList.remove('over'); });
 document.addEventListener('drop', e => { const z = e.target.closest?.('[data-drop]'); if (!z) return; e.preventDefault(); z.classList.remove('over'); const f = [...(e.dataTransfer?.files || [])]; z.dataset.drop === 'bed' ? addBedFile(f) : z.dataset.drop === 'plan' ? addPlanFile(f) : addPlantFiles(f); });

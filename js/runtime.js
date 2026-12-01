@@ -4,9 +4,11 @@
 /* Standalone runtime providing window.claude.use(...) over IndexedDB and the Anthropic Messages API. */
 
 const SETTINGS_KEY = 'herbarium.settings';
+const ACTIVE_GARDEN_KEY = 'herbarium.activeGardenId';
 const DB_NAME = 'herbarium';
 const DB_VERSION = 1;
-const GARDEN_ID = 'default';
+const DEFAULT_GARDEN_ID = 'default';
+const DEFAULT_GARDEN_CLIMATE = 'Cool mountain climate at about 1,065 m. Cold winters with regular frosts and occasional snow, mild summers, acidic sandstone soils.';
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const API_VERSION = '2023-06-01';
 const DEFAULT_MODEL = 'claude-sonnet-5-5';
@@ -45,6 +47,10 @@ const isDemo = () => urlDemoActive || !!readSettings().demo;
 /* ---------- IndexedDB + in-memory collection cache ---------- */
 let idb = null;
 let readyPromise = null;
+let activeGardenId = (() => {
+  try { return localStorage.getItem(ACTIVE_GARDEN_KEY) || DEFAULT_GARDEN_ID; }
+  catch (_) { return DEFAULT_GARDEN_ID; }
+})();
 const collections = new Map(); // collection -> Map<id, obj>
 const collSubs = new Map();    // collection -> Set<fn>
 const docSubs = new Map();     // "collection/id" -> Set<fn>
@@ -106,21 +112,44 @@ function initStorage() {
     try { navigator.storage?.persist?.().catch(() => {}); } catch (_) {}
     idb = await openDB();
 
-    // Seed single default garden record for Milestone 1 (ready for Milestones 2-3).
+    // Ensure an active garden record exists in the gardens store.
     const gTx = idb.transaction('gardens', 'readwrite');
     const gStore = gTx.objectStore('gardens');
-    const existing = await reqPromise(gStore.get(GARDEN_ID));
+    const now = new Date().toISOString();
+    let existing = await reqPromise(gStore.get(activeGardenId));
     if (!existing) {
-      const now = new Date().toISOString();
-      gStore.put({id: GARDEN_ID, name: 'Blackheath Herbarium', place: 'Blackheath, Blue Mountains NSW', climate: '', createdAt: now, lastOpened: now, archived: false});
+      const all = await reqPromise(gStore.getAll());
+      if (all.length) {
+        existing = all.find(g => !g.archived) || all[0];
+        activeGardenId = existing.id;
+        try { localStorage.setItem(ACTIVE_GARDEN_KEY, activeGardenId); } catch (_) {}
+        gStore.put({...existing, lastOpened: now});
+      } else {
+        activeGardenId = DEFAULT_GARDEN_ID;
+        try { localStorage.setItem(ACTIVE_GARDEN_KEY, activeGardenId); } catch (_) {}
+        gStore.put({
+          id: activeGardenId,
+          name: 'Blackheath Herbarium',
+          place: 'Blackheath, Blue Mountains NSW',
+          climate: DEFAULT_GARDEN_CLIMATE,
+          client: {name: '', phone: '', email: '', address: ''},
+          notes: '',
+          createdAt: now,
+          lastOpened: now,
+          lastBackup: '',
+          archived: false
+        });
+      }
+    } else {
+      gStore.put({...existing, lastOpened: now});
     }
     await txDone(gTx);
 
     // Preload all documents and photo URLs for the active garden before app.js renders.
     const rTx = idb.transaction(['docs', 'photos'], 'readonly');
     const [docRows, photoRows] = await Promise.all([
-      reqPromise(rTx.objectStore('docs').index('by_garden').getAll(GARDEN_ID)),
-      reqPromise(rTx.objectStore('photos').index('by_garden').getAll(GARDEN_ID))
+      reqPromise(rTx.objectStore('docs').index('by_garden').getAll(activeGardenId)),
+      reqPromise(rTx.objectStore('photos').index('by_garden').getAll(activeGardenId))
     ]);
 
     collections.clear();
@@ -165,14 +194,27 @@ function notify(coll, id) {
 }
 
 async function idbPutDoc(coll, id, data) {
-  const tx = idb.transaction('docs', 'readwrite');
-  tx.objectStore('docs').put({gardenId: GARDEN_ID, collection: coll, id, data});
+  const stores = coll === 'meta' && id === 'garden' ? ['docs', 'gardens'] : ['docs'];
+  const tx = idb.transaction(stores, 'readwrite');
+  tx.objectStore('docs').put({gardenId: activeGardenId, collection: coll, id, data});
+  if (coll === 'meta' && id === 'garden') {
+    const gStore = tx.objectStore('gardens');
+    const cur = await reqPromise(gStore.get(activeGardenId));
+    if (cur) {
+      gStore.put({
+        ...cur,
+        name: data.name ?? cur.name,
+        place: data.place ?? cur.place,
+        climate: data.climate ?? cur.climate
+      });
+    }
+  }
   await txDone(tx);
 }
 
 async function idbDeleteDoc(coll, id) {
   const tx = idb.transaction('docs', 'readwrite');
-  tx.objectStore('docs').delete([GARDEN_ID, coll, id]);
+  tx.objectStore('docs').delete([activeGardenId, coll, id]);
   await txDone(tx);
 }
 
@@ -228,7 +270,7 @@ const assetsApi = {
   async upload(blob, opts = {}) {
     await initStorage();
     const id = 'ph' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-    const rec = {id, gardenId: GARDEN_ID, blob, type: opts.type || blob.type || 'image/jpeg', createdAt: new Date().toISOString()};
+    const rec = {id, gardenId: activeGardenId, blob, type: opts.type || blob.type || 'image/jpeg', createdAt: new Date().toISOString()};
     const tx = idb.transaction('photos', 'readwrite');
     tx.objectStore('photos').put(rec);
     await txDone(tx);
@@ -442,6 +484,114 @@ window.herbariumSettings = {
   async storageEstimate() {
     if (!navigator.storage?.estimate) return null;
     try { return await navigator.storage.estimate(); } catch (_) { return null; }
+  }
+};
+
+/* ---------- Storage helpers for backup import/export & gardens ---------- */
+async function deleteGardenData(gardenId) {
+  await initStorage();
+  const tx = idb.transaction(['gardens', 'docs', 'photos'], 'readwrite');
+  tx.objectStore('gardens').delete(gardenId);
+  const docsStore = tx.objectStore('docs');
+  const photosStore = tx.objectStore('photos');
+  const [docKeys, photoKeys] = await Promise.all([
+    reqPromise(docsStore.index('by_garden').getAllKeys(gardenId)),
+    reqPromise(photosStore.index('by_garden').getAllKeys(gardenId))
+  ]);
+  for (const k of docKeys) docsStore.delete(k);
+  for (const k of photoKeys) photosStore.delete(k);
+  await txDone(tx);
+}
+
+window.herbariumStorage = {
+  getActiveGardenId: () => activeGardenId,
+  setActiveGardenId(id) {
+    activeGardenId = String(id || DEFAULT_GARDEN_ID);
+    try { localStorage.setItem(ACTIVE_GARDEN_KEY, activeGardenId); } catch (_) {}
+  },
+  async listGardens() {
+    await initStorage();
+    const tx = idb.transaction('gardens', 'readonly');
+    return await reqPromise(tx.objectStore('gardens').getAll());
+  },
+  async getActiveGarden() {
+    await initStorage();
+    const tx = idb.transaction('gardens', 'readonly');
+    return (await reqPromise(tx.objectStore('gardens').get(activeGardenId))) || null;
+  },
+  async recordLastBackup(iso) {
+    await initStorage();
+    const tx = idb.transaction('gardens', 'readwrite');
+    const store = tx.objectStore('gardens');
+    const cur = await reqPromise(store.get(activeGardenId));
+    if (cur) store.put({...cur, lastBackup: iso || new Date().toISOString()});
+    await txDone(tx);
+  },
+  async getPhotoBlob(id) {
+    if (!id) return null;
+    await initStorage();
+    const tx = idb.transaction('photos', 'readonly');
+    const rec = await reqPromise(tx.objectStore('photos').get(id));
+    if (!rec || rec.gardenId !== activeGardenId || !rec.blob) return null;
+    return rec.blob;
+  },
+  deleteGardenData,
+  async importGarden(prepared, onProgress) {
+    await initStorage();
+    const {gardenId, gardenRecord, gardenMeta, plan, zones, plants, beds, photoEntries} = prepared;
+    const now = new Date().toISOString();
+    let photosStored = 0;
+
+    try {
+      // 1. Write garden record and all documents for the new garden.
+      const docTx = idb.transaction(['gardens', 'docs'], 'readwrite');
+      docTx.objectStore('gardens').put(clone(gardenRecord));
+      const docs = docTx.objectStore('docs');
+      docs.put({gardenId, collection: 'meta', id: 'garden', data: clone(gardenMeta)});
+      if (plan) docs.put({gardenId, collection: 'meta', id: 'plan', data: clone(plan)});
+
+      const putList = (coll, list) => {
+        for (const item of list) {
+          const data = clone(item);
+          const id = data.id;
+          delete data.id;
+          docs.put({gardenId, collection: coll, id, data});
+        }
+      };
+      putList('zones', zones);
+      putList('plants', plants);
+      putList('beds', beds);
+      await txDone(docTx);
+
+      // 2. Decode and write photos as Blobs in small batches so large backups stay responsive.
+      const total = photoEntries.length;
+      const BATCH = 5;
+      for (let i = 0; i < total; i += BATCH) {
+        const slice = photoEntries.slice(i, i + BATCH);
+        const blobs = [];
+        for (const entry of slice) {
+          const blob = window.herbariumBackup?.dataUrlToBlob(entry.dataUrl);
+          if (blob) blobs.push({id: entry.id, blob});
+        }
+        if (blobs.length) {
+          const pTx = idb.transaction('photos', 'readwrite');
+          const pStore = pTx.objectStore('photos');
+          for (const {id, blob} of blobs) {
+            pStore.put({id, gardenId, blob, type: blob.type || 'image/jpeg', createdAt: now});
+          }
+          await txDone(pTx);
+          photosStored += blobs.length;
+        }
+        const done = Math.min(total, i + slice.length);
+        onProgress?.(done, total);
+        if (done < total) await new Promise(r => setTimeout(r, 0));
+      }
+
+      return {gardenId, photosStored};
+    } catch (e) {
+      await deleteGardenData(gardenId).catch(() => {});
+      throw e;
+    }
   }
 };
 

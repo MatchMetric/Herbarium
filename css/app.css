@@ -308,3 +308,13 @@ footer{margin-top:54px;padding-top:14px;border-top:1px solid var(--line);font-si
 #settings-dlg .status-msg{font-size:var(--t-sm);color:var(--ink-2)}
 #settings-dlg .status-msg.ok{color:var(--ok)}
 #settings-dlg .status-msg.bad{color:var(--bad)}
+
+/* Backup import dialog */
+#import-dlg .imp-summary{margin:12px 0;padding:12px 14px;border:1px solid var(--line);background:var(--sheet);display:grid;gap:6px;font-size:var(--t-sm)}
+#import-dlg .imp-counts{display:flex;flex-wrap:wrap;gap:6px 14px;font-family:var(--f-label);font-size:var(--t-xs);color:var(--ink-2)}
+#import-dlg .imp-counts b{color:var(--ink)}
+#import-dlg .imp-note{font-size:var(--t-xs);color:var(--ink-2);margin-top:4px}
+#import-dlg .imp-warn{font-size:var(--t-xs);color:var(--warn);margin-top:4px}
+#import-dlg .imp-list{display:grid;gap:12px;max-height:50vh;overflow:auto;margin:12px 0}
+#import-dlg .imp-item{padding:12px 14px;border:1px solid var(--line);background:var(--sheet)}
+#import-status{font-size:var(--t-sm)}

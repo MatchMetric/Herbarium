@@ -37,6 +37,7 @@
 <input class="sr" type="file" id="pick-bed" accept="image/*" tabindex="-1" aria-hidden="true">
 <input class="sr" type="file" id="pick-plan" accept="image/*" tabindex="-1" aria-hidden="true">
 <input class="sr" type="file" id="pick-zone" accept="image/*" multiple tabindex="-1" aria-hidden="true">
+<input class="sr" type="file" id="pick-import" accept=".json,application/json" tabindex="-1" aria-hidden="true">
 
 <dialog id="garden-dlg" aria-labelledby="garden-h">
   <h2 id="garden-h">Garden details</h2>
@@ -47,8 +48,8 @@
   <div class="row"><button class="btn" type="button" data-act="garden-save">Save details</button><button class="btn ghost" type="button" data-act="garden-close">Cancel</button></div>
   <div class="backup" id="backup-wrap" hidden>
     <h3>Backup</h3>
-    <p class="muted">Download the whole catalogue as one file: plants, zones and sub-areas, planting ideas, the site plan and every photo. Keep it somewhere safe, or use it to move the catalogue into another app.</p>
-    <div class="row"><button class="btn ghost" type="button" data-act="backup" id="backup-btn">Download a backup</button><span id="backup-status" class="muted" role="status"></span></div>
+    <p class="muted">Download the whole catalogue as one file: plants, zones and sub-areas, planting ideas, the site plan and every photo. Keep it somewhere safe, or import a backup file into a new garden.</p>
+    <div class="row"><button class="btn ghost" type="button" data-act="backup" id="backup-btn">Download a backup</button><button class="btn ghost" type="button" data-act="import-pick" id="import-btn">Import a backup</button><span id="backup-status" class="muted" role="status"></span></div>
   </div>
 </dialog>
 
@@ -93,10 +94,12 @@
   </div>
 </dialog>
 
+<dialog id="import-dlg" aria-labelledby="import-h"></dialog>
 <dialog id="plan-dlg" aria-label="The garden plan"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script src="js/demo.js"></script>
+<script src="js/backup.js"></script>
 <script src="js/runtime.js"></script>
 <script src="js/app.js"></script>
 </body>
