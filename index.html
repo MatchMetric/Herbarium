@@ -3,23 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Blackheath Herbarium</title>
+<title>Herbarium</title>
 <link href="https://fonts.googleapis.com/css2?family=IM+Fell+English:ital@0;1&family=Hanken+Grotesk:wght@400;500;600;700&family=Courier+Prime:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
 <div class="wrap">
   <header class="mast">
-    <div>
+    <div class="mast-title">
       <p class="mono place" id="mast-place"></p>
-      <h1><a href="#catalogue" id="mast-name"></a></h1>
+      <div class="mast-name-row">
+        <h1><a href="#catalogue" id="mast-name">Herbarium</a></h1>
+        <a class="change-garden" href="#gardens" id="mast-change" hidden>Change garden</a>
+      </div>
     </div>
     <nav class="tabs" aria-label="Sections">
-      <a href="#catalogue" data-tab="catalogue">Catalogue</a>
-      <a href="#zones" data-tab="zones">Garden zones</a>
-      <a href="#calendar" data-tab="calendar">Flowering calendar</a>
-      <a href="#ideas" data-tab="ideas">Planting ideas</a>
-      <button class="linkbtn" type="button" data-act="garden">Garden details</button>
+      <a href="#catalogue" data-tab="catalogue" data-garden-nav>Catalogue</a>
+      <a href="#zones" data-tab="zones" data-garden-nav>Garden zones</a>
+      <a href="#calendar" data-tab="calendar" data-garden-nav>Flowering calendar</a>
+      <a href="#ideas" data-tab="ideas" data-garden-nav>Planting ideas</a>
+      <button class="linkbtn" type="button" data-act="garden" data-garden-nav>Garden details</button>
       <button class="linkbtn" type="button" data-act="settings">Settings</button>
     </nav>
   </header>
@@ -41,15 +44,26 @@
 
 <dialog id="garden-dlg" aria-labelledby="garden-h">
   <h2 id="garden-h">Garden details</h2>
-  <p class="muted" style="margin-bottom:14px;font-size:var(--t-sm)">Claude reads these with every photo, so care advice and planting ideas fit your conditions.</p>
-  <div class="field"><label for="g-name">Name of the catalogue</label><input id="g-name" type="text" maxlength="60"></div>
-  <div class="field"><label for="g-place">Where the garden is</label><input id="g-place" type="text" maxlength="100"></div>
-  <div class="field"><label for="g-climate">Climate and soil notes</label><textarea id="g-climate" maxlength="600"></textarea></div>
-  <div class="row"><button class="btn" type="button" data-act="garden-save">Save details</button><button class="btn ghost" type="button" data-act="garden-close">Cancel</button></div>
+  <p class="muted" id="garden-intro" style="margin-bottom:14px;font-size:var(--t-sm)">Claude reads these with every photo, so care advice and planting ideas fit your conditions.</p>
+  <div class="field"><label for="g-name">Name of the catalogue</label><input id="g-name" type="text" maxlength="60" placeholder="e.g. Smith Residence"></div>
+  <div class="field"><label for="g-place">Where the garden is</label><input id="g-place" type="text" maxlength="100" placeholder="e.g. Bowral, Southern Highlands NSW"></div>
+  <div class="field"><label for="g-climate">Climate and soil notes (optional)</label><textarea id="g-climate" maxlength="600" placeholder="Frost, wind, soil type, elevation"></textarea></div>
+  <div class="g-client">
+    <h3>Client details <span class="muted opt">(optional)</span></h3>
+    <div class="formgrid">
+      <div class="field"><label for="g-client-name">Client name</label><input id="g-client-name" type="text" maxlength="80"></div>
+      <div class="field"><label for="g-client-phone">Phone</label><input id="g-client-phone" type="tel" maxlength="40"></div>
+      <div class="field"><label for="g-client-email">Email</label><input id="g-client-email" type="email" maxlength="100"></div>
+      <div class="field"><label for="g-client-address">Address</label><input id="g-client-address" type="text" maxlength="160"></div>
+      <div class="field wide"><label for="g-notes">Notes</label><textarea id="g-notes" maxlength="1000" placeholder="Private notes about this garden"></textarea></div>
+    </div>
+  </div>
+  <p class="err" id="g-err" role="alert" hidden></p>
+  <div class="row" style="margin-top:14px"><button class="btn" type="button" data-act="garden-save" id="g-save-btn">Save details</button><button class="btn ghost" type="button" data-act="garden-close">Cancel</button></div>
   <div class="backup" id="backup-wrap" hidden>
     <h3>Backup</h3>
-    <p class="muted">Download the whole catalogue as one file: plants, zones and sub-areas, planting ideas, the site plan and every photo. Keep it somewhere safe, or import a backup file into a new garden.</p>
-    <div class="row"><button class="btn ghost" type="button" data-act="backup" id="backup-btn">Download a backup</button><button class="btn ghost" type="button" data-act="import-pick" id="import-btn">Import a backup</button><span id="backup-status" class="muted" role="status"></span></div>
+    <p class="muted">Download the whole catalogue as one file: plants, zones and sub-areas, planting ideas, the site plan and every photo. Keep it somewhere safe, or use it to move the catalogue to another browser.</p>
+    <div class="row"><button class="btn ghost" type="button" data-act="backup" id="backup-btn">Download a backup</button><span id="backup-status" class="muted" role="status"></span></div>
   </div>
 </dialog>
 

@@ -7,8 +7,6 @@ const SETTINGS_KEY = 'herbarium.settings';
 const ACTIVE_GARDEN_KEY = 'herbarium.activeGardenId';
 const DB_NAME = 'herbarium';
 const DB_VERSION = 1;
-const DEFAULT_GARDEN_ID = 'default';
-const DEFAULT_GARDEN_CLIMATE = 'Cool mountain climate at about 1,065 m. Cold winters with regular frosts and occasional snow, mild summers, acidic sandstone soils.';
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const API_VERSION = '2023-06-01';
 const DEFAULT_MODEL = 'claude-sonnet-5-5';
@@ -48,13 +46,14 @@ const isDemo = () => urlDemoActive || !!readSettings().demo;
 let idb = null;
 let readyPromise = null;
 let activeGardenId = (() => {
-  try { return localStorage.getItem(ACTIVE_GARDEN_KEY) || DEFAULT_GARDEN_ID; }
-  catch (_) { return DEFAULT_GARDEN_ID; }
+  try { return localStorage.getItem(ACTIVE_GARDEN_KEY) || ''; }
+  catch (_) { return ''; }
 })();
 const collections = new Map(); // collection -> Map<id, obj>
 const collSubs = new Map();    // collection -> Set<fn>
 const docSubs = new Map();     // "collection/id" -> Set<fn>
-const photoURLs = new Map();   // photoId -> objectURL
+const photoURLs = new Map();   // photoId -> objectURL (active garden)
+const coverURLs = new Map();   // photoId -> objectURL (Gardens page covers)
 
 function collMap(name) {
   let m = collections.get(name);
@@ -106,44 +105,54 @@ function txDone(tx) {
   });
 }
 
+function firstOneCursor(index, key) {
+  return new Promise((resolve, reject) => {
+    const req = index.openCursor(IDBKeyRange.only(key));
+    req.onsuccess = () => {
+      const cur = req.result;
+      resolve(cur ? cur.value : null);
+    };
+    req.onerror = () => reject(idbErr(req.error));
+  });
+}
+
+function newestFirst(a, b) {
+  const ta = a?.lastOpened || a?.createdAt || '';
+  const tb = b?.lastOpened || b?.createdAt || '';
+  return String(tb).localeCompare(String(ta));
+}
+
 function initStorage() {
   if (readyPromise) return readyPromise;
   readyPromise = (async () => {
     try { navigator.storage?.persist?.().catch(() => {}); } catch (_) {}
     idb = await openDB();
 
-    // Ensure an active garden record exists in the gardens store.
     const gTx = idb.transaction('gardens', 'readwrite');
     const gStore = gTx.objectStore('gardens');
     const now = new Date().toISOString();
-    let existing = await reqPromise(gStore.get(activeGardenId));
-    if (!existing) {
-      const all = await reqPromise(gStore.getAll());
-      if (all.length) {
-        existing = all.find(g => !g.archived) || all[0];
-        activeGardenId = existing.id;
-        try { localStorage.setItem(ACTIVE_GARDEN_KEY, activeGardenId); } catch (_) {}
-        gStore.put({...existing, lastOpened: now});
-      } else {
-        activeGardenId = DEFAULT_GARDEN_ID;
-        try { localStorage.setItem(ACTIVE_GARDEN_KEY, activeGardenId); } catch (_) {}
-        gStore.put({
-          id: activeGardenId,
-          name: 'Blackheath Herbarium',
-          place: 'Blackheath, Blue Mountains NSW',
-          climate: DEFAULT_GARDEN_CLIMATE,
-          client: {name: '', phone: '', email: '', address: ''},
-          notes: '',
-          createdAt: now,
-          lastOpened: now,
-          lastBackup: '',
-          archived: false
-        });
-      }
+    const all = await reqPromise(gStore.getAll());
+    let picked = activeGardenId ? all.find(g => g.id === activeGardenId && !g.archived) : null;
+    if (!picked) {
+      const openable = all.filter(g => !g.archived).sort(newestFirst);
+      picked = openable[0] || null;
+    }
+
+    if (picked) {
+      activeGardenId = picked.id;
+      try { localStorage.setItem(ACTIVE_GARDEN_KEY, activeGardenId); } catch (_) {}
+      gStore.put({...picked, lastOpened: now});
     } else {
-      gStore.put({...existing, lastOpened: now});
+      activeGardenId = '';
+      try { localStorage.removeItem(ACTIVE_GARDEN_KEY); } catch (_) {}
     }
     await txDone(gTx);
+
+    collections.clear();
+    for (const url of photoURLs.values()) { try { URL.revokeObjectURL(url); } catch (_) {} }
+    photoURLs.clear();
+
+    if (!picked) return;
 
     // Preload all documents and photo URLs for the active garden before app.js renders.
     const rTx = idb.transaction(['docs', 'photos'], 'readonly');
@@ -152,13 +161,17 @@ function initStorage() {
       reqPromise(rTx.objectStore('photos').index('by_garden').getAll(activeGardenId))
     ]);
 
-    collections.clear();
     for (const row of docRows) {
       collMap(row.collection).set(row.id, row.data);
     }
+    if (!collMap('meta').has('garden')) {
+      collMap('meta').set('garden', {
+        name: picked.name || '',
+        place: picked.place || '',
+        climate: picked.climate || ''
+      });
+    }
 
-    for (const url of photoURLs.values()) { try { URL.revokeObjectURL(url); } catch (_) {} }
-    photoURLs.clear();
     for (const row of photoRows) {
       if (row.blob) photoURLs.set(row.id, URL.createObjectURL(row.blob));
     }
@@ -194,6 +207,7 @@ function notify(coll, id) {
 }
 
 async function idbPutDoc(coll, id, data) {
+  if (!activeGardenId) throw {code: 'invalid_argument', storage: true};
   const stores = coll === 'meta' && id === 'garden' ? ['docs', 'gardens'] : ['docs'];
   const tx = idb.transaction(stores, 'readwrite');
   tx.objectStore('docs').put({gardenId: activeGardenId, collection: coll, id, data});
@@ -213,6 +227,7 @@ async function idbPutDoc(coll, id, data) {
 }
 
 async function idbDeleteDoc(coll, id) {
+  if (!activeGardenId) throw {code: 'invalid_argument', storage: true};
   const tx = idb.transaction('docs', 'readwrite');
   tx.objectStore('docs').delete([activeGardenId, coll, id]);
   await txDone(tx);
@@ -269,6 +284,7 @@ const dbApi = {
 const assetsApi = {
   async upload(blob, opts = {}) {
     await initStorage();
+    if (!activeGardenId) throw {code: 'invalid_argument', storage: true};
     const id = 'ph' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     const rec = {id, gardenId: activeGardenId, blob, type: opts.type || blob.type || 'image/jpeg', createdAt: new Date().toISOString()};
     const tx = idb.transaction('photos', 'readwrite');
@@ -503,37 +519,215 @@ async function deleteGardenData(gardenId) {
   await txDone(tx);
 }
 
+function revokeCoverURLs() {
+  for (const url of coverURLs.values()) { try { URL.revokeObjectURL(url); } catch (_) {} }
+  coverURLs.clear();
+}
+
+function cleanClient(c) {
+  const o = c && typeof c === 'object' ? c : {};
+  return {
+    name: String(o.name || '').trim(),
+    phone: String(o.phone || '').trim(),
+    email: String(o.email || '').trim(),
+    address: String(o.address || '').trim()
+  };
+}
+
+let gSeq = 0;
+function newGardenId() {
+  gSeq = (gSeq + 1) % 1679616;
+  return 'g' + Date.now().toString(36) + gSeq.toString(36).padStart(3, '0') + Math.random().toString(36).slice(2, 6);
+}
+
 window.herbariumStorage = {
   getActiveGardenId: () => activeGardenId,
   setActiveGardenId(id) {
-    activeGardenId = String(id || DEFAULT_GARDEN_ID);
-    try { localStorage.setItem(ACTIVE_GARDEN_KEY, activeGardenId); } catch (_) {}
+    activeGardenId = id ? String(id) : '';
+    try {
+      if (activeGardenId) localStorage.setItem(ACTIVE_GARDEN_KEY, activeGardenId);
+      else localStorage.removeItem(ACTIVE_GARDEN_KEY);
+    } catch (_) {}
   },
+  revokeCoverURLs,
   async listGardens() {
     await initStorage();
     const tx = idb.transaction('gardens', 'readonly');
-    return await reqPromise(tx.objectStore('gardens').getAll());
+    const all = await reqPromise(tx.objectStore('gardens').getAll());
+    return all.sort(newestFirst);
   },
-  async getActiveGarden() {
+  async getGarden(id) {
+    if (!id) return null;
     await initStorage();
     const tx = idb.transaction('gardens', 'readonly');
-    return (await reqPromise(tx.objectStore('gardens').get(activeGardenId))) || null;
+    return (await reqPromise(tx.objectStore('gardens').get(id))) || null;
   },
-  async recordLastBackup(iso) {
+  async getActiveGarden() {
+    if (!activeGardenId) return null;
+    return this.getGarden(activeGardenId);
+  },
+  async createGarden({name, place, climate, client, notes}) {
+    await initStorage();
+    const id = newGardenId();
+    const now = new Date().toISOString();
+    const gName = String(name || '').trim();
+    const gPlace = String(place || '').trim();
+    const gClimate = String(climate || '').trim();
+    const rec = {
+      id,
+      name: gName,
+      place: gPlace,
+      climate: gClimate,
+      client: cleanClient(client),
+      notes: String(notes || '').trim(),
+      createdAt: now,
+      lastOpened: now,
+      lastBackup: '',
+      archived: false
+    };
+    const tx = idb.transaction(['gardens', 'docs'], 'readwrite');
+    tx.objectStore('gardens').put(rec);
+    tx.objectStore('docs').put({gardenId: id, collection: 'meta', id: 'garden', data: {name: gName, place: gPlace, climate: gClimate}});
+    await txDone(tx);
+    return rec;
+  },
+  async updateGarden(id, patch) {
+    if (!id) return null;
+    await initStorage();
+    const tx = idb.transaction(['gardens', 'docs'], 'readwrite');
+    const gStore = tx.objectStore('gardens');
+    const cur = await reqPromise(gStore.get(id));
+    if (!cur) { await txDone(tx); return null; }
+    const next = {
+      ...cur,
+      name: patch.name !== undefined ? String(patch.name || '').trim() : (cur.name || ''),
+      place: patch.place !== undefined ? String(patch.place || '').trim() : (cur.place || ''),
+      climate: patch.climate !== undefined ? String(patch.climate || '').trim() : (cur.climate || ''),
+      client: patch.client !== undefined ? cleanClient(patch.client) : cleanClient(cur.client),
+      notes: patch.notes !== undefined ? String(patch.notes || '').trim() : (cur.notes || ''),
+      archived: patch.archived !== undefined ? !!patch.archived : !!cur.archived,
+      lastOpened: patch.lastOpened !== undefined ? patch.lastOpened : (cur.lastOpened || cur.createdAt || ''),
+      lastBackup: patch.lastBackup !== undefined ? patch.lastBackup : (cur.lastBackup || '')
+    };
+    gStore.put(next);
+    const metaData = {name: next.name, place: next.place, climate: next.climate};
+    tx.objectStore('docs').put({gardenId: id, collection: 'meta', id: 'garden', data: metaData});
+    await txDone(tx);
+    if (id === activeGardenId) {
+      collMap('meta').set('garden', metaData);
+      notify('meta', 'garden');
+    }
+    return next;
+  },
+  async recordLastBackup(iso, gardenId) {
+    const gid = gardenId || activeGardenId;
+    if (!gid) return;
     await initStorage();
     const tx = idb.transaction('gardens', 'readwrite');
     const store = tx.objectStore('gardens');
-    const cur = await reqPromise(store.get(activeGardenId));
+    const cur = await reqPromise(store.get(gid));
     if (cur) store.put({...cur, lastBackup: iso || new Date().toISOString()});
     await txDone(tx);
   },
-  async getPhotoBlob(id) {
-    if (!id) return null;
+  async getPhotoBlob(id, gardenId) {
+    const gid = gardenId || activeGardenId;
+    if (!id || !gid) return null;
     await initStorage();
     const tx = idb.transaction('photos', 'readonly');
     const rec = await reqPromise(tx.objectStore('photos').get(id));
-    if (!rec || rec.gardenId !== activeGardenId || !rec.blob) return null;
+    if (!rec || rec.gardenId !== gid || !rec.blob) return null;
     return rec.blob;
+  },
+  async getGardenDocsForExport(gardenId) {
+    if (!gardenId) return null;
+    await initStorage();
+    const tx = idb.transaction(['gardens', 'docs'], 'readonly');
+    const [gardenRecord, docRows] = await Promise.all([
+      reqPromise(tx.objectStore('gardens').get(gardenId)),
+      reqPromise(tx.objectStore('docs').index('by_garden').getAll(gardenId))
+    ]);
+    if (!gardenRecord) return null;
+    let plan = null;
+    let gardenMeta = {name: gardenRecord.name || '', place: gardenRecord.place || '', climate: gardenRecord.climate || ''};
+    const zones = [], plants = [], beds = [];
+    for (const row of docRows) {
+      if (row.collection === 'meta' && row.id === 'plan') plan = clone(row.data);
+      else if (row.collection === 'meta' && row.id === 'garden') {
+        gardenMeta = {
+          name: gardenRecord.name || row.data?.name || '',
+          place: gardenRecord.place || row.data?.place || '',
+          climate: gardenRecord.climate !== undefined ? gardenRecord.climate : (row.data?.climate || '')
+        };
+      } else if (row.collection === 'zones') zones.push({...clone(row.data), id: row.id});
+      else if (row.collection === 'plants') plants.push({...clone(row.data), id: row.id});
+      else if (row.collection === 'beds') beds.push({...clone(row.data), id: row.id});
+    }
+    return {gardenRecord: clone(gardenRecord), gardenMeta, plan, zones, plants, beds};
+  },
+  async listGardenSummaries() {
+    await initStorage();
+    revokeCoverURLs();
+
+    // One readonly transaction: counts via IDBIndex.count(), only zone docs for zone/sub-area counts,
+    // and cover from meta/plan or a single-record cursor on plants.
+    const tx = idb.transaction(['gardens', 'docs', 'photos'], 'readonly');
+    const gStore = tx.objectStore('gardens');
+    const docsStore = tx.objectStore('docs');
+    const docsByColl = docsStore.index('by_collection');
+    const photosByGarden = tx.objectStore('photos').index('by_garden');
+
+    const gardens = (await reqPromise(gStore.getAll())).sort(newestFirst);
+    const rawSummaries = await Promise.all(gardens.map(async g => {
+      const [plantCount, photoCount, zoneRows, planRow, firstPlantRow] = await Promise.all([
+        reqPromise(docsByColl.count([g.id, 'plants'])),
+        reqPromise(photosByGarden.count(g.id)),
+        reqPromise(docsByColl.getAll([g.id, 'zones'])),
+        reqPromise(docsStore.get([g.id, 'meta', 'plan'])),
+        firstOneCursor(docsByColl, [g.id, 'plants'])
+      ]);
+      const zoneIdSet = new Set(zoneRows.map(r => r.id));
+      let subAreaCount = 0;
+      for (const r of zoneRows) {
+        const pid = r.data?.parentId;
+        if (pid && pid !== r.id && zoneIdSet.has(pid)) subAreaCount++;
+      }
+      const zoneCount = zoneRows.length - subAreaCount;
+
+      let coverThumb = '';
+      let coverPhotoId = '';
+      const plan = planRow?.data;
+      if (plan?.thumb) coverThumb = plan.thumb;
+      else if (plan?.photo?.id) coverPhotoId = plan.photo.id;
+      else if (firstPlantRow?.data) {
+        const p = firstPlantRow.data;
+        if (p.thumb) coverThumb = p.thumb;
+        else if (Array.isArray(p.photos) && p.photos[0]?.id) coverPhotoId = p.photos[0].id;
+      }
+
+      return {garden: g, plantCount, zoneCount, subAreaCount, photoCount, coverThumb, coverPhotoId};
+    }));
+
+    // Fetch single cover blobs only for gardens without an inline thumbnail.
+    const needIds = [...new Set(rawSummaries.map(s => (!s.coverThumb && s.coverPhotoId) ? s.coverPhotoId : '').filter(Boolean))];
+    if (needIds.length) {
+      const pTx = idb.transaction('photos', 'readonly');
+      const pStore = pTx.objectStore('photos');
+      const rows = await Promise.all(needIds.map(id => reqPromise(pStore.get(id))));
+      for (const rec of rows) {
+        if (rec?.id && rec.blob) {
+          coverURLs.set(rec.id, URL.createObjectURL(rec.blob));
+        }
+      }
+    }
+
+    return rawSummaries.map(s => ({
+      garden: s.garden,
+      plantCount: s.plantCount,
+      zoneCount: s.zoneCount,
+      subAreaCount: s.subAreaCount,
+      photoCount: s.photoCount,
+      coverUrl: s.coverThumb || (s.coverPhotoId ? (coverURLs.get(s.coverPhotoId) || '') : '')
+    }));
   },
   deleteGardenData,
   async importGarden(prepared, onProgress) {

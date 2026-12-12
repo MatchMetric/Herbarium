@@ -472,6 +472,8 @@ const BED_REPLY = {
 };
 
 async function demoJson(prompt, opts = {}) {
+  demoApi.lastPrompt = prompt;
+  demoApi.prompts.push({kind: 'json', prompt, images: opts.images ? [].concat(opts.images).length : 0});
   await wait(350, opts.signal);
   if (prompt.includes('site plan, survey drawing or hand sketch')) return clone(PLAN_REPLY);
   if (prompt.includes('assessing one zone of a home garden')) return clone(ZONE_REPLY);
@@ -489,6 +491,8 @@ async function demoJson(prompt, opts = {}) {
 }
 
 async function demoAsk(prompt, opts = {}) {
+  demoApi.lastPrompt = prompt;
+  demoApi.prompts.push({kind: 'ask', prompt, images: 0});
   const m = /asking about their ([^(\n]+)/.exec(prompt);
   const name = m ? m[1].trim() : 'this plant';
   const chunks = [
@@ -508,5 +512,6 @@ async function demoAsk(prompt, opts = {}) {
   return {text, truncated: false};
 }
 
-window.herbariumDemo = {json: demoJson, ask: demoAsk};
+const demoApi = {json: demoJson, ask: demoAsk, lastPrompt: '', prompts: []};
+window.herbariumDemo = demoApi;
 })();

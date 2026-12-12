@@ -77,8 +77,8 @@ const EXAMPLES = [
     fact:'Honeyeaters do most of the pollinating. The flower heads hold enough nectar to drip.', alternatives:[], location:'Front bed', planted:'', notes:'' },
   { id:'ex-rhododendron', example:true, acc:2, det:'Example', createdAt:'2026-11-01', commonName:'Rhododendron', botanicalName:'Rhododendron cv.', family:'Ericaceae', confidence:100,
     kind:'shrub', foliage:'evergreen', nativeStatus:'exotic',
-    summary:'The shrub Blackheath is known for, covering itself in trusses of bell-shaped flowers in late spring. It thrives in the cool air and acid soil of the upper mountains.',
-    origin:{region:'Himalaya, south-west China and the mountains of South-East Asia', habitat:'Cool, misty mountain forest with acidic, leafy soil', story:'The name joins the Greek rhodon, "rose", and dendron, "tree". Blackheath holds its Rhododendron Festival each November, when the town’s plantings peak.'},
+    summary:'A classic cool-climate woodland shrub, covering itself in trusses of bell-shaped flowers in late spring. It thrives in cool mountain air and acidic, leafy soil.',
+    origin:{region:'Himalaya, south-west China and the mountains of South-East Asia', habitat:'Cool, misty mountain forest with acidic, leafy soil', story:'The name joins the Greek rhodon, "rose", and dendron, "tree". Cool mountain gardens across eastern Australia have prized them since the nineteenth century for their bold November displays.'},
     weed:{level:'none', note:''},
     care:{light:'Dappled shade or morning sun', water:'Keep evenly moist. The fine roots sit near the surface and dry out fast', soil:'Acidic, humus-rich and free-draining', feeding:'Azalea and camellia food after flowering', pruning:'Snap off spent trusses. Shape lightly after flowering if needed', frost:'Hardy. Late frosts can brown open flowers', difficulty:'easy'},
     flowering:{months:[10,11], colour:'Rose pink', hex:'#d6588a', note:'Rounded trusses of ten or more flowers at the tip of each branch.'},
@@ -102,14 +102,16 @@ const EXAMPLES = [
 ];
 
 /* ---------- state ---------- */
-const GARDEN0 = { name:'Blackheath Herbarium', place:'Blackheath, Blue Mountains NSW', climate:'Cool mountain climate at about 1,065 m. Cold winters with regular frosts and occasional snow, mild summers, acidic sandstone soils.' };
+const BLANK_GARDEN = () => ({ id:'', name:'', place:'', climate:'', client:{name:'', phone:'', email:'', address:''}, notes:'', createdAt:'', lastOpened:'', lastBackup:'', archived:false });
 const freshIntake = () => ({ items:[], zoneId:'', location:'', hint:'', busy:false, reading:false, error:'', ctl:null });
 const freshBed = () => ({ items:[], zoneId:'', note:'', busy:false, reading:false, error:'', ctl:null });
 const photosLink = name => name ? `<a class="more" href="${esc('https://www.google.com/search?udm=2&q=' + encodeURIComponent(name + ' plant'))}">See photos</a>` : '';
 const S = {
   db:null, sample:null, assets:null, user:null, ready:false, loaded:false, slow:false, local:false,
   canWrite:true, sampleOff:false, maxImages:0,
-  garden:{...GARDEN0}, plants:[], beds:[],
+  hasGarden:false, gardenCount:0, gardens:null, gardensLoading:false, gardenQuery:'', gardenEditId:'',
+  libBackingUp:false, libStatus:'', gBackupBusy:{},
+  garden:BLANK_GARDEN(), plants:[], beds:[],
   filter:{q:'', flag:'', loc:'', sort:'new'},
   intake:freshIntake(), draft:null, saving:false,
   form:{}, photoIdx:0, confirm:'', busy:{}, ask:{id:'', q:'', text:'', busy:false, error:''},
@@ -319,6 +321,10 @@ const savePlant = p => putDoc('plants', 'plants', p);
 /* ---------- views ---------- */
 function route() {
   const h = location.hash.replace(/^#/, '');
+  if (S.loaded && !S.hasGarden) {
+    return S.gardenCount > 0 ? {v:'gardens'} : {v:'welcome'};
+  }
+  if (h === 'gardens') return {v:'gardens'};
   if (h === 'calendar' || h === 'ideas' || h === 'zones') return {v:h};
   if (h.startsWith('z-') && zoneOf(h.slice(2))) return {v:'zone', id:h.slice(2)};
   if (h === 'draft' && S.draft) return {v:'draft'};
@@ -538,11 +544,36 @@ function vIdeas() {
 function render() {
   S.dirty = false;
   const r = route(), key = r.v + (r.id || '');
-  $('#mast-name').textContent = S.garden.name; $('#mast-place').textContent = S.garden.place;
-  document.querySelectorAll('.tabs a').forEach(a => { const on = a.dataset.tab === r.v || (a.dataset.tab === 'catalogue' && (r.v === 'plant' || r.v === 'draft')) || (a.dataset.tab === 'zones' && r.v === 'zone'); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
+  const showGarden = S.hasGarden;
+  $('#mast-name').textContent = showGarden ? (S.garden.name || 'Herbarium') : 'Herbarium';
+  $('#mast-name').setAttribute('href', showGarden ? '#catalogue' : '#gardens');
+  $('#mast-place').textContent = showGarden ? (S.garden.place || '') : '';
+  document.title = !showGarden ? 'Herbarium' : (r.v === 'gardens' ? 'Gardens — Herbarium' : (S.garden.name || 'Herbarium'));
+  const chg = $('#mast-change');
+  if (chg) {
+    chg.hidden = !showGarden;
+    r.v === 'gardens' ? chg.setAttribute('aria-current', 'page') : chg.removeAttribute('aria-current');
+  }
+  document.querySelectorAll('[data-garden-nav]').forEach(el => { el.hidden = !showGarden; });
+  document.querySelectorAll('.tabs a').forEach(a => { const on = showGarden && (a.dataset.tab === r.v || (a.dataset.tab === 'catalogue' && (r.v === 'plant' || r.v === 'draft')) || (a.dataset.tab === 'zones' && r.v === 'zone')); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
   $('#notices').innerHTML = (S.ready && S.local ? '<div class="banner">This view can’t save. Open the page in Claude, signed in, and your catalogue will be kept.</div>' : '') + (S.ready && !S.local && !S.canWrite ? '<div class="banner">You’re viewing this catalogue. Only its owner can add or change plants.</div>' : '');
+  if (r.v === 'gardens') {
+    if (S.gardens === null && !S.gardensLoading) loadGardenSummaries();
+  } else if (S.gardens !== null) {
+    S.gardens = null;
+    window.herbariumStorage?.revokeCoverURLs();
+  }
   const p = r.v === 'plant' ? findPlant(r.id) : null;
-  $('#view').innerHTML = r.v === 'calendar' ? vCalendar() : r.v === 'ideas' ? vIdeas() : r.v === 'zones' ? vZones() : r.v === 'zone' ? vZone(zoneOf(r.id)) : r.v === 'draft' ? vPlant(S.draft, true) : p ? vPlant(p, false) : vCatalogue();
+  $('#view').innerHTML = !S.loaded ? '<p class="empty">Opening the herbarium…</p>'
+    : r.v === 'welcome' ? vWelcome()
+    : r.v === 'gardens' ? vGardens()
+    : r.v === 'calendar' ? vCalendar()
+    : r.v === 'ideas' ? vIdeas()
+    : r.v === 'zones' ? vZones()
+    : r.v === 'zone' ? vZone(zoneOf(r.id))
+    : r.v === 'draft' ? vPlant(S.draft, true)
+    : p ? vPlant(p, false)
+    : vCatalogue();
   if (key !== S.lastRoute) { if (S.lastRoute) window.scrollTo(0, 0); S.lastRoute = key; }
   upgradeImages();
   if (S.viewer) renderViewer();
@@ -947,6 +978,229 @@ function renderViewer() {
 $('#plan-dlg').addEventListener('close', () => { if (S.viewer) { S.viewer = null; render(); } });
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[role=button][data-act]')) { e.preventDefault(); e.target.click(); } });
 
+/* ---------- gardens & welcome ---------- */
+const BACKUP_OVERDUE_MS = 30 * 86400000;
+function isBackupOverdue(g) {
+  const ref = g?.lastBackup || g?.createdAt;
+  if (!ref) return false;
+  const t = Date.parse(ref);
+  return !isNaN(t) && (Date.now() - t) >= BACKUP_OVERDUE_MS;
+}
+async function loadGardenSummaries() {
+  if (!window.herbariumStorage || S.gardensLoading) return;
+  S.gardensLoading = true;
+  try {
+    const list = await window.herbariumStorage.listGardenSummaries();
+    S.gardens = list;
+    S.gardenCount = list.length;
+  } catch (_) {
+    S.gardens = [];
+  }
+  S.gardensLoading = false;
+  if (route().v === 'gardens' || route().v === 'welcome') render();
+}
+function vWelcome() {
+  return `<section class="welcome" aria-labelledby="wel-h">
+    <h2 id="wel-h">Start your herbarium</h2>
+    <p>Identify plants from photos, record care notes for your climate, plan planting spots, and map garden zones. Everything stays in this browser.</p>
+    <div class="row">
+      <button class="btn" type="button" data-act="garden-new">New garden</button>
+      <button class="btn ghost" type="button" data-act="import-pick">Import a backup</button>
+    </div>
+  </section>`;
+}
+function gardenCardHTML(item) {
+  const g = item.garden, active = g.id === S.garden.id && !g.archived;
+  const delKey = 'g:' + g.id, busy = !!S.gBackupBusy[g.id];
+  const cover = item.coverUrl
+    ? `<img src="${esc(item.coverUrl)}" alt="" loading="lazy">`
+    : sprig(g.name || g.id, '', 'shrub');
+  const zText = `${item.zoneCount} ${item.zoneCount === 1 ? 'zone' : 'zones'}${item.subAreaCount ? ` (${item.subAreaCount} ${item.subAreaCount === 1 ? 'sub-area' : 'sub-areas'})` : ''}`;
+  const opened = fmtDate(g.lastOpened || g.createdAt);
+  const acts = S.confirm === delKey
+    ? `<div class="gcard-confirm">
+        <p>Delete ${esc(g.name || 'this garden')}, its ${item.plantCount} ${item.plantCount === 1 ? 'plant' : 'plants'} and ${item.photoCount} ${item.photoCount === 1 ? 'photo' : 'photos'} for good?</p>
+        <div class="row"><button class="btn danger sm" type="button" data-act="garden-del-yes" data-id="${esc(g.id)}">Delete for good</button><button class="btn ghost sm" type="button" data-act="remove-no">Keep it</button></div>
+      </div>`
+    : `<div class="gcard-acts">
+        ${g.archived
+          ? `<button class="btn sm" type="button" data-act="garden-restore" data-id="${esc(g.id)}">Restore</button>`
+          : `<button class="btn sm" type="button" data-act="garden-open" data-id="${esc(g.id)}">${active ? 'Return to garden' : 'Open'}</button>
+             <button class="btn ghost sm" type="button" data-act="garden-edit" data-id="${esc(g.id)}">Edit details</button>`}
+        <button class="linkbtn" type="button" data-act="garden-backup" data-id="${esc(g.id)}" ${busy ? 'disabled' : ''}>${busy ? 'Backing up…' : 'Download a backup'}</button>
+        ${g.archived ? '' : `<button class="linkbtn" type="button" data-act="garden-archive" data-id="${esc(g.id)}">Archive</button>`}
+        <button class="linkbtn" type="button" data-act="garden-del" data-id="${esc(g.id)}">Delete</button>
+      </div>`;
+  return `<article class="gcard${active ? ' active' : ''}">
+    <div class="gcard-top">
+      <div class="gcover">${cover}</div>
+      <div style="min-width:0">
+        <div class="gcard-head"><h3>${esc(g.name || 'Unnamed garden')}</h3>${active ? '<span class="chip">Open</span>' : ''}</div>
+        ${g.place ? `<p class="mono gplace">${esc(g.place)}</p>` : ''}
+        ${g.client?.name ? `<p class="gclient">${esc(g.client.name)}</p>` : ''}
+        <p class="mono gstats">${item.plantCount} ${item.plantCount === 1 ? 'plant' : 'plants'} · ${zText}${opened ? ' · ' + esc(opened) : ''}</p>
+        ${isBackupOverdue(g) ? '<p class="gwarn">Not backed up for over 30 days</p>' : ''}
+      </div>
+    </div>
+    ${acts}
+  </article>`;
+}
+function gardensListHTML() {
+  if (S.gardens === null) return '<p class="empty">Loading gardens…</p>';
+  const q = S.gardenQuery.trim().toLowerCase();
+  const match = item => !q || [item.garden.name, item.garden.place, item.garden.client?.name].some(v => str(v).toLowerCase().includes(q));
+  const filtered = S.gardens.filter(match);
+  const active = filtered.filter(x => !x.garden.archived);
+  const archived = filtered.filter(x => x.garden.archived);
+  const activeHTML = active.length
+    ? `<div class="gcards">${active.map(gardenCardHTML).join('')}</div>`
+    : `<p class="empty">${q ? 'No active gardens match that search.' : (archived.length ? 'All gardens are archived. Restore one below, or start a new garden.' : 'No gardens yet.')}</p>`;
+  const archHTML = archived.length
+    ? `<details class="arch-wrap"${q && !active.length ? ' open' : ''}><summary>Archived gardens (${archived.length})</summary><div class="gcards">${archived.map(gardenCardHTML).join('')}</div></details>`
+    : '';
+  return activeHTML + archHTML;
+}
+function vGardens() {
+  const hasAny = Array.isArray(S.gardens) && S.gardens.length > 0;
+  return `<div class="gtools">
+    <h2>Gardens</h2>
+    <label class="sr" for="gq">Search gardens</label>
+    <input class="search" id="gq" type="search" placeholder="Search name, place or client" data-bind="gq" value="${esc(S.gardenQuery)}">
+    <button class="btn" type="button" data-act="garden-new">New garden</button>
+    <button class="btn ghost" type="button" data-act="import-pick">Import a backup</button>
+    ${hasAny ? `<button class="btn ghost" type="button" data-act="backup-all" id="lib-btn" ${S.libBackingUp ? 'disabled' : ''}>${S.libBackingUp ? 'Preparing library…' : 'Download all gardens'}</button>` : ''}
+  </div>
+  ${S.libStatus ? `<p id="lib-status" class="muted" role="status">${esc(S.libStatus)}</p>` : '<p id="lib-status" class="muted" role="status" hidden></p>'}
+  <div id="gardens-list">${gardensListHTML()}</div>`;
+}
+async function openGardenDialog(gardenId) {
+  const dlg = $('#garden-dlg');
+  if (!dlg) return;
+  const isNew = !gardenId;
+  let g = BLANK_GARDEN();
+  if (!isNew) {
+    const loaded = (gardenId === S.garden.id && S.hasGarden)
+      ? S.garden
+      : await window.herbariumStorage?.getGarden(gardenId).catch(() => null);
+    if (!loaded) return;
+    g = {...BLANK_GARDEN(), ...loaded, client: {...BLANK_GARDEN().client, ...(loaded.client || {})}};
+  }
+  S.gardenEditId = isNew ? '' : g.id;
+  $('#garden-h').textContent = isNew ? 'New garden' : 'Garden details';
+  $('#g-save-btn').textContent = isNew ? 'Create garden' : 'Save details';
+  $('#g-name').value = g.name || '';
+  $('#g-place').value = g.place || '';
+  $('#g-climate').value = g.climate || '';
+  $('#g-client-name').value = g.client?.name || '';
+  $('#g-client-phone').value = g.client?.phone || '';
+  $('#g-client-email').value = g.client?.email || '';
+  $('#g-client-address').value = g.client?.address || '';
+  $('#g-notes').value = g.notes || '';
+  ['g-name','g-place','g-climate','g-client-name','g-client-phone','g-client-email','g-client-address','g-notes'].forEach(id => {
+    const el = $('#' + id); if (el) el.disabled = !S.canWrite;
+  });
+  const errEl = $('#g-err'); if (errEl) { errEl.textContent = ''; errEl.hidden = true; }
+  $('#backup-wrap').hidden = isNew || !S.downloads || !S.db;
+  if (!S.backingUp) backupStatus('');
+  dlg.showModal ? dlg.showModal() : dlg.setAttribute('open', '');
+  if (isNew) $('#g-name')?.focus();
+}
+async function saveGardenDialog() {
+  if (!S.canWrite || !window.herbariumStorage) return;
+  const name = $('#g-name').value.trim();
+  const place = $('#g-place').value.trim();
+  const errEl = $('#g-err');
+  if (!name) {
+    if (errEl) { errEl.textContent = 'Enter a name for the garden.'; errEl.hidden = false; }
+    $('#g-name')?.focus(); return;
+  }
+  if (!place) {
+    if (errEl) { errEl.textContent = 'Enter where the garden is.'; errEl.hidden = false; }
+    $('#g-place')?.focus(); return;
+  }
+  if (errEl) { errEl.textContent = ''; errEl.hidden = true; }
+  const payload = {
+    name,
+    place,
+    climate: $('#g-climate').value.trim(),
+    client: {
+      name: $('#g-client-name').value.trim(),
+      phone: $('#g-client-phone').value.trim(),
+      email: $('#g-client-email').value.trim(),
+      address: $('#g-client-address').value.trim()
+    },
+    notes: $('#g-notes').value.trim()
+  };
+  try {
+    if (!S.gardenEditId) {
+      const created = await window.herbariumStorage.createGarden(payload);
+      $('#garden-dlg').close();
+      window.herbariumStorage.setActiveGardenId(created.id);
+      location.hash = 'catalogue';
+      location.reload();
+      return;
+    }
+    const updated = await window.herbariumStorage.updateGarden(S.gardenEditId, payload);
+    $('#garden-dlg').close();
+    if (updated && S.gardenEditId === S.garden.id) {
+      S.garden = {...BLANK_GARDEN(), ...updated};
+    }
+    toast('Garden details saved.');
+    if (route().v === 'gardens') { S.gardens = null; await loadGardenSummaries(); }
+    else render();
+  } catch (e) {
+    writeFail(e);
+  }
+}
+async function openGarden(id) {
+  if (!id || !window.herbariumStorage) return;
+  if (id === S.garden.id && S.hasGarden) {
+    location.hash = 'catalogue';
+    render();
+    return;
+  }
+  await window.herbariumStorage.updateGarden(id, {lastOpened: new Date().toISOString()}).catch(() => {});
+  window.herbariumStorage.setActiveGardenId(id);
+  location.hash = 'catalogue';
+  location.reload();
+}
+async function setGardenArchived(id, archived) {
+  if (!id || !window.herbariumStorage) return;
+  try {
+    await window.herbariumStorage.updateGarden(id, {archived});
+    if (archived && id === S.garden.id) {
+      const all = await window.herbariumStorage.listGardens();
+      const next = all.find(g => !g.archived);
+      window.herbariumStorage.setActiveGardenId(next ? next.id : '');
+      location.hash = 'gardens';
+      location.reload();
+      return;
+    }
+    toast(archived ? 'Garden archived.' : 'Garden restored.');
+    S.gardens = null;
+    await loadGardenSummaries();
+  } catch (e) { writeFail(e); }
+}
+async function deleteGarden(id) {
+  if (!id || !window.herbariumStorage) return;
+  try {
+    const wasActive = id === S.garden.id;
+    await window.herbariumStorage.deleteGardenData(id);
+    S.confirm = '';
+    const remaining = await window.herbariumStorage.listGardens();
+    if (wasActive || !remaining.length) {
+      const next = remaining.find(g => !g.archived);
+      window.herbariumStorage.setActiveGardenId(next ? next.id : '');
+      location.hash = remaining.length ? 'gardens' : 'catalogue';
+      location.reload();
+      return;
+    }
+    toast('Garden deleted.');
+    S.gardens = null;
+    await loadGardenSummaries();
+  } catch (e) { writeFail(e); }
+}
+
 /* ---------- backup ---------- */
 const BACKUP_FORMAT = 'blackheath-herbarium-backup';
 function photoIdsIn(o, out = new Set()) {
@@ -960,11 +1214,12 @@ function photoIdsIn(o, out = new Set()) {
   return out;
 }
 const blobToDataURL = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
-async function photoData(id) {
+async function photoData(id, gardenId) {
   try {
-    const b = await window.herbariumStorage?.getPhotoBlob(id);
+    const b = await window.herbariumStorage?.getPhotoBlob(id, gardenId);
     if (b && b.size) return await blobToDataURL(b);
   } catch (_) {}
+  if (gardenId && gardenId !== S.garden.id) return null;
   const url = photoURL(id);
   if (!url) return null;
   try { const r = await fetch(url); if (r.ok) { const b = await r.blob(); if (b.size && /^image\//.test(b.type || 'image/')) return await blobToDataURL(b); } } catch (_) {}
@@ -975,37 +1230,100 @@ async function photoData(id) {
   } catch (_) { return null; }
 }
 function backupStatus(t) { const el = $('#backup-status'); if (el) el.textContent = t; }
-async function downloadBackup() {
-  if (S.backingUp || !S.downloads) return;
-  S.backingUp = true; const btn = $('#backup-btn'); if (btn) btn.disabled = true;
+function libStatus(t) {
+  S.libStatus = t || '';
+  const el = $('#lib-status');
+  if (el) { el.textContent = S.libStatus; el.hidden = !S.libStatus; }
+}
+async function buildSingleGardenBackup(gardenId, onPhotoProgress) {
+  const exported = await window.herbariumStorage?.getGardenDocsForExport(gardenId);
+  if (!exported) throw new Error('Garden not found');
+  const {gardenRecord, gardenMeta, plan, zones, plants, beds} = exported;
+  const photos = {}, missingPhotos = [];
+  const ids = [...photoIdsIn([plan, zones, plants, beds])];
+  for (let i = 0; i < ids.length; i++) {
+    onPhotoProgress?.(i, ids.length);
+    const d = await photoData(ids[i], gardenId);
+    if (d) photos[ids[i]] = d; else missingPhotos.push(ids[i]);
+  }
+  const data = window.herbariumBackup
+    ? window.herbariumBackup.buildBackupObject({gardenMeta, gardenRecord, plan, zones, plants, beds, photos, missingPhotos})
+    : {format: BACKUP_FORMAT, version: 1, exportedAt: new Date().toISOString(), garden: gardenMeta, plan, zones, plants, beds, photos, missingPhotos};
+  return {data, name: gardenMeta.name, totalIds: ids.length};
+}
+async function downloadBackup(gardenId) {
+  const gid = gardenId || S.gardenEditId || S.garden.id;
+  if (!gid || S.backingUp || !S.downloads) return;
+  const fromCard = !!gardenId;
+  S.backingUp = true;
+  if (fromCard) { S.gBackupBusy[gid] = true; render(); }
+  const btn = $('#backup-btn'); if (btn) btn.disabled = true;
   try {
-    const gRec = await window.herbariumStorage?.getActiveGarden().catch(() => null);
-    const plan = S.plan ? clone(S.plan) : null;
-    const zones = S.zones.map(clone), plants = S.plants.map(clone), beds = S.beds.map(clone);
-    const photos = {}, missingPhotos = [];
-    const ids = [...photoIdsIn([plan, zones, plants, beds])];
-    let done = 0;
-    for (const id of ids) {
-      backupStatus(`Gathering photos, ${done} of ${ids.length}…`);
-      const d = await photoData(id);
-      if (d) photos[id] = d; else missingPhotos.push(id);
-      done++;
-    }
-    backupStatus('Preparing the file…');
-    const data = window.herbariumBackup
-      ? window.herbariumBackup.buildBackupObject({gardenMeta: clone(S.garden), gardenRecord: gRec, plan, zones, plants, beds, photos, missingPhotos})
-      : {format: BACKUP_FORMAT, version: 1, exportedAt: new Date().toISOString(), garden: clone(S.garden), plan, zones, plants, beds, photos, missingPhotos};
+    const {data, name, totalIds} = await buildSingleGardenBackup(gid, (done, total) => {
+      if (!fromCard) backupStatus(`Gathering photos, ${done} of ${total}…`);
+    });
+    if (!fromCard) backupStatus('Preparing the file…');
     const blob = new Blob([JSON.stringify(data)], {type: 'application/json'});
-    const name = (str(S.garden.name) || 'herbarium').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'herbarium';
-    await S.downloads.save({filename: `${name}-backup-${todayISO()}.json`, data: blob});
-    await window.herbariumStorage?.recordLastBackup(new Date().toISOString()).catch(() => {});
+    const slug = (str(name) || 'herbarium').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'herbarium';
+    await S.downloads.save({filename: `${slug}-backup-${todayISO()}.json`, data: blob});
+    const now = new Date().toISOString();
+    await window.herbariumStorage?.recordLastBackup(now, gid).catch(() => {});
+    if (gid === S.garden.id) S.garden.lastBackup = now;
     const mb = (blob.size / 1048576).toFixed(1);
-    backupStatus(data.missingPhotos.length ? `Saved (${mb} MB). ${data.missingPhotos.length} ${data.missingPhotos.length === 1 ? 'photo' : 'photos'} couldn’t be read and ${data.missingPhotos.length === 1 ? 'isn’t' : 'aren’t'} in the file.` : `Saved, ${mb} MB with ${ids.length} ${ids.length === 1 ? 'photo' : 'photos'}.`);
+    const msg = data.missingPhotos.length
+      ? `Saved (${mb} MB). ${data.missingPhotos.length} ${data.missingPhotos.length === 1 ? 'photo' : 'photos'} couldn’t be read and ${data.missingPhotos.length === 1 ? 'isn’t' : 'aren’t'} in the file.`
+      : `Saved, ${mb} MB with ${totalIds} ${totalIds === 1 ? 'photo' : 'photos'}.`;
+    if (fromCard) toast(`${name || 'Garden'}: ${msg}`);
+    else backupStatus(msg);
+    if (route().v === 'gardens') { S.gardens = null; loadGardenSummaries(); }
   } catch (e) {
     const c = e?.code;
-    backupStatus(c === 'declined' ? 'Download cancelled.' : c === 'rate_limited' ? 'Another download is waiting for an answer. Try again in a moment.' : c === 'too_large' ? 'The backup is too large to save here.' : 'The download didn’t work in this view.');
+    const msg = c === 'declined' ? 'Download cancelled.' : c === 'rate_limited' ? 'Another download is waiting for an answer. Try again in a moment.' : c === 'too_large' ? 'The backup is too large to save here.' : 'The download didn’t work in this view.';
+    if (fromCard) toast(msg); else backupStatus(msg);
   }
-  S.backingUp = false; if (btn) btn.disabled = false;
+  S.backingUp = false;
+  if (fromCard) { delete S.gBackupBusy[gid]; render(); }
+  if (btn) btn.disabled = false;
+}
+async function downloadAllGardens() {
+  if (S.libBackingUp || !S.downloads || !window.herbariumStorage) return;
+  S.libBackingUp = true;
+  render();
+  try {
+    const gardens = await window.herbariumStorage.listGardens();
+    if (!gardens.length) { S.libBackingUp = false; render(); return; }
+    const exportedAt = new Date().toISOString();
+    // Build library file incrementally as Blob parts (one garden at a time) so large libraries never allocate one huge JSON string.
+    const parts = [
+      new Blob([`{"format":"${window.herbariumBackup?.LIBRARY_FORMAT || 'herbarium-library'}","version":1,"exportedAt":${JSON.stringify(exportedAt)},"gardens":[`], {type: 'application/json'})
+    ];
+    for (let i = 0; i < gardens.length; i++) {
+      const g = gardens[i];
+      libStatus(`Gathering garden ${i + 1} of ${gardens.length} (${g.name || 'Unnamed garden'})…`);
+      const {data} = await buildSingleGardenBackup(g.id, (done, total) => {
+        if (total) libStatus(`Garden ${i + 1} of ${gardens.length}: photo ${done} of ${total}…`);
+      });
+      parts.push(new Blob([i > 0 ? ',' : '', JSON.stringify(data)], {type: 'application/json'}));
+      await new Promise(r => setTimeout(r, 0));
+    }
+    parts.push(new Blob([']}'], {type: 'application/json'}));
+    libStatus('Preparing the file…');
+    const finalBlob = new Blob(parts, {type: 'application/json'});
+    await S.downloads.save({filename: `herbarium-library-backup-${todayISO()}.json`, data: finalBlob});
+    const now = new Date().toISOString();
+    for (const g of gardens) {
+      await window.herbariumStorage.recordLastBackup(now, g.id).catch(() => {});
+      if (g.id === S.garden.id) S.garden.lastBackup = now;
+    }
+    const mb = (finalBlob.size / 1048576).toFixed(1);
+    libStatus(`Saved all ${gardens.length} ${gardens.length === 1 ? 'garden' : 'gardens'} (${mb} MB).`);
+    S.gardens = null;
+    loadGardenSummaries();
+  } catch (e) {
+    libStatus('Couldn’t download all gardens. Try backing up gardens one at a time.');
+  }
+  S.libBackingUp = false;
+  render();
 }
 
 /* ---------- backup import ---------- */
@@ -1072,6 +1390,15 @@ async function openImportFile(file) {
   const gDlg = $('#garden-dlg');
   if (gDlg?.open) gDlg.close();
   S.imp = {fileName: file.name, parsed: null, names: [], existingNames: new Set(), error: '', busy: false, status: ''};
+  const maxLibBytes = window.herbariumBackup.MAX_LIBRARY_IMPORT_BYTES || (200 * 1024 * 1024);
+  if (file.size > maxLibBytes) {
+    const head = await file.slice(0, 512).text().catch(() => '');
+    if (head.includes(window.herbariumBackup.LIBRARY_FORMAT || 'herbarium-library')) {
+      S.imp.error = 'This library backup is over 200 MB, which is too large to import all at once. Please import gardens one at a time from single-garden backups instead.';
+      renderImportDialog();
+      return;
+    }
+  }
   let text;
   try { text = await file.text(); }
   catch (_) { S.imp.error = 'Couldn’t read that file. Try choosing it again.'; renderImportDialog(); return; }
@@ -1287,19 +1614,22 @@ const ACT = {
   'sub-add': () => addZone(S.subNew, curZone()?.id), 'sub-number': addSections,
   'zone-save': saveZone, 'zone-remove': () => { S.confirm = route().id; render(); }, 'zone-remove-yes': removeZone,
   'zone-plan': () => { const z = curZone(); if (!z) return; S.bed = {...freshBed(), zoneId: z.id}; location.hash = 'ideas'; },
-  garden: () => { $('#g-name').value = S.garden.name; $('#g-place').value = S.garden.place; $('#g-climate').value = S.garden.climate; const d = $('#garden-dlg'); ['g-name','g-place','g-climate'].forEach(id => { $('#' + id).disabled = !S.canWrite; }); $('#backup-wrap').hidden = !S.downloads || !S.db; if (!S.backingUp) backupStatus(''); d.showModal ? d.showModal() : d.setAttribute('open', ''); },
-  backup: downloadBackup,
+  garden: () => openGardenDialog(S.garden.id),
+  'garden-new': () => openGardenDialog(''),
+  'garden-edit': t => openGardenDialog(t.dataset.id),
+  'garden-open': t => openGarden(t.dataset.id),
+  'garden-backup': t => downloadBackup(t.dataset.id),
+  'garden-archive': t => setGardenArchived(t.dataset.id, true),
+  'garden-restore': t => setGardenArchived(t.dataset.id, false),
+  'garden-del': t => { S.confirm = 'g:' + t.dataset.id; render(); },
+  'garden-del-yes': t => deleteGarden(t.dataset.id),
+  backup: () => downloadBackup(),
+  'backup-all': downloadAllGardens,
   'import-pick': () => { if (S.imp?.busy) return; $('#pick-import')?.click(); },
   'import-run': runImport,
   'import-close': () => { if (S.imp?.busy) return; S.imp = null; $('#import-dlg')?.close(); },
   'garden-close': () => $('#garden-dlg').close(),
-  'garden-save': async () => {
-    const g = {name: $('#g-name').value.trim() || GARDEN0.name, place: $('#g-place').value.trim() || GARDEN0.place, climate: $('#g-climate').value.trim() || GARDEN0.climate};
-    $('#garden-dlg').close();
-    if (!S.canWrite) return;
-    S.garden = g; render();
-    if (S.db) { try { await S.db.doc('meta/garden').set(g); toast('Garden details saved.'); } catch (e) { writeFail(e); } }
-  },
+  'garden-save': saveGardenDialog,
   settings: openSettings,
   'settings-close': () => $('#settings-dlg')?.close(),
   'settings-show': () => {
@@ -1328,7 +1658,8 @@ const ACT = {
     btn.disabled = true; setKeyStatus('Testing…', '');
     try {
       await hs.testKey(key, sel?.value);
-      setKeyStatus('Key works.', 'ok');
+      hs.setApiKey(key);
+      setKeyStatus('Key works — saved in this browser.', 'ok');
     } catch (e) {
       setKeyStatus(sampleCopy(e), 'bad');
     }
@@ -1373,6 +1704,7 @@ $('#s-model')?.addEventListener('change', e => { window.herbariumSettings?.setMo
 $('#s-demo')?.addEventListener('change', e => { window.herbariumSettings?.setDemo(e.target.checked); syncDemoBar(); });
 const BIND = {
   q: v => { S.filter.q = v; $('#grid').innerHTML = gridHTML(); upgradeImages(); },
+  gq: v => { S.gardenQuery = v; const el = $('#gardens-list'); if (el) el.innerHTML = gardensListHTML(); },
   loc: v => { S.filter.loc = v; render(); }, sort: v => { S.filter.sort = v; render(); },
   'in-loc': v => { S.intake.location = v; }, 'in-hint': v => { S.intake.hint = v; },
   'f-loc': v => { const f = formFor(); if (f) f.location = v; }, 'f-planted': v => { const f = formFor(); if (f) f.planted = v; }, 'f-notes': v => { const f = formFor(); if (f) f.notes = v; },
@@ -1416,15 +1748,24 @@ async function init() {
   S.db = db; S.sample = sample; S.assets = assets; S.user = user; S.downloads = downloads; S.local = !db;
   if (sample) { const lim = await sample.limits().catch(() => null); S.maxImages = Math.min(3, lim?.images?.maxCount || 0); }
   if (user) { try { if (await user.can('data.write') === false) S.canWrite = false; } catch (_) {} }
+  if (window.herbariumStorage) {
+    const [allG, activeG] = await Promise.all([
+      window.herbariumStorage.listGardens().catch(() => []),
+      window.herbariumStorage.getActiveGarden().catch(() => null)
+    ]);
+    S.gardenCount = allG.length;
+    S.hasGarden = !!activeG;
+    S.garden = activeG ? {...BLANK_GARDEN(), ...activeG, client: {...BLANK_GARDEN().client, ...(activeG.client || {})}} : BLANK_GARDEN();
+  }
   S.ready = true;
-  if (!db) { S.loaded = true; render(); return; }
+  if (!db || !S.hasGarden) { S.loaded = true; render(); return; }
   const slow = setTimeout(() => { if (!S.loaded) { S.slow = true; softRender(); } }, 10000);
   db.collection('plants').onSnapshot(snap => { S.plants = snap.docs.map(d => ({...d.data(), id: d.id})); const cached = !!snap.metadata?.fromCache; if (!cached || S.plants.length) S.loaded = true; if (!cached) { S.slow = false; clearTimeout(slow); } softRender(); },
     () => { S.loaded = true; clearTimeout(slow); toast('The catalogue stopped updating. Reopen the page to reconnect.'); softRender(); });
   db.collection('beds').onSnapshot(snap => { S.beds = snap.docs.map(d => ({...d.data(), id: d.id})); softRender(); }, () => {});
   db.collection('zones').onSnapshot(snap => { S.zones = snap.docs.map(d => ({...d.data(), id: d.id})); softRender(); }, () => {});
   db.doc('meta/plan').onSnapshot(snap => { S.plan = snap.exists ? {...snap.data()} : null; softRender(); }, () => {});
-  db.doc('meta/garden').onSnapshot(snap => { if (snap.exists) { const g = snap.data(); S.garden = {name: str(g.name) || GARDEN0.name, place: str(g.place) || GARDEN0.place, climate: str(g.climate) || GARDEN0.climate}; softRender(); } }, () => {});
+  db.doc('meta/garden').onSnapshot(snap => { if (snap.exists) { const g = snap.data(); S.garden = {...S.garden, name: str(g.name), place: str(g.place), climate: str(g.climate)}; softRender(); } }, () => {});
   render();
 }
 render();

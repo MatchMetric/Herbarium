@@ -293,7 +293,7 @@ function prepareGardenImport(raw, nameOverride) {
   const gr = raw.gardenRecord && typeof raw.gardenRecord === 'object' ? raw.gardenRecord : {};
   const cl = gr.client && typeof gr.client === 'object' ? gr.client : {};
   const name = str(nameOverride) || str(g.name) || 'Imported garden';
-  const place = str(g.place) || 'Blackheath, Blue Mountains NSW';
+  const place = str(g.place);
   const climate = str(g.climate);
 
   const gardenMeta = {name, place, climate};
@@ -352,9 +352,12 @@ function buildBackupObject({gardenMeta, gardenRecord, plan, zones, plants, beds,
   };
 }
 
+const MAX_LIBRARY_IMPORT_BYTES = 200 * 1024 * 1024;
+
 window.herbariumBackup = {
   BACKUP_FORMAT,
   LIBRARY_FORMAT,
+  MAX_LIBRARY_IMPORT_BYTES,
   parseBackupText,
   prepareGardenImport,
   migrateSubAreaLetters,

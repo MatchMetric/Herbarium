@@ -318,3 +318,47 @@ footer{margin-top:54px;padding-top:14px;border-top:1px solid var(--line);font-si
 #import-dlg .imp-list{display:grid;gap:12px;max-height:50vh;overflow:auto;margin:12px 0}
 #import-dlg .imp-item{padding:12px 14px;border:1px solid var(--line);background:var(--sheet)}
 #import-status{font-size:var(--t-sm)}
+
+/* Multi-garden masthead, welcome, gardens page and client details */
+.mast-title{min-width:0}
+.mast-name-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px}
+.change-garden{font-size:var(--t-xs);color:var(--ink-2);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.change-garden:hover,.change-garden[aria-current="page"]{color:var(--ink)}
+.change-garden[hidden],[data-garden-nav][hidden]{display:none}
+.welcome{max-width:600px;margin:40px 0 24px;padding:28px 24px;border:1px solid var(--line);background:var(--sheet)}
+.welcome h2{font-size:var(--t-xl);margin-bottom:10px}
+.welcome p{color:var(--ink-2);max-width:52ch}
+.welcome .row{margin-top:20px}
+#garden-dlg .g-client{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+#garden-dlg .g-client h3{font-size:var(--t-md);margin-bottom:10px}
+#garden-dlg .g-client .opt{font-family:var(--f-body);font-size:var(--t-xs)}
+#garden-dlg .g-client textarea{min-height:68px}
+.gtools{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:center;padding:22px 0 14px}
+.gtools h2{font-size:var(--t-xl);margin-right:auto}
+.gtools .search{max-width:280px}
+.gcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:18px}
+.gcard{display:flex;flex-direction:column;gap:10px;background:var(--sheet);border:1px solid var(--line);padding:14px;min-width:0}
+.gcard.active{border-color:var(--ink)}
+.gcard-top{display:grid;grid-template-columns:84px minmax(0,1fr);gap:14px;align-items:start}
+.gcover{width:84px;aspect-ratio:4/5;border:1px solid var(--line);background:color-mix(in srgb,var(--paper) 60%,var(--sheet));overflow:hidden;display:flex;align-items:center;justify-content:center;flex:none}
+.gcover img{width:100%;height:100%;object-fit:cover;display:block}
+.gcover svg{width:76%;height:86%;color:var(--ink)}
+.gcard-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 8px}
+.gcard h3{font-size:var(--t-lg);overflow-wrap:anywhere}
+.gcard .gplace{font-size:var(--t-xs);color:var(--ink-2);margin-top:2px;overflow-wrap:anywhere}
+.gcard .gclient{font-size:var(--t-sm);margin-top:4px;overflow-wrap:anywhere}
+.gcard .gstats{font-size:var(--t-xs);color:var(--ink-2);margin-top:6px}
+.gcard .gwarn{font-size:var(--t-xs);color:var(--warn);margin-top:4px;font-weight:600}
+.gcard-acts{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding-top:8px;border-top:1px solid var(--line);margin-top:auto}
+.gcard-acts .linkbtn{font-size:var(--t-xs);padding:4px 0}
+.gcard-confirm{font-size:var(--t-sm);padding-top:8px;border-top:1px solid var(--line);display:grid;gap:8px}
+.arch-wrap{margin-top:32px;padding-top:16px;border-top:1px solid var(--line)}
+.arch-wrap summary{cursor:pointer;font-family:var(--f-label);font-size:var(--t-sm);color:var(--ink-2);padding:6px 0}
+.arch-wrap .gcards{margin-top:14px}
+#lib-status{font-size:var(--t-sm);margin-bottom:10px}
+@media (max-width:460px){
+  .gtools .search{max-width:none}
+  .gcards{grid-template-columns:minmax(0,1fr);gap:14px}
+  .gcard-top{grid-template-columns:68px minmax(0,1fr);gap:12px}
+  .gcover{width:68px}
+}
