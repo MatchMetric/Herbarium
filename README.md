@@ -20,8 +20,8 @@ A standalone garden catalogue presented as a botanical herbarium: each plant is 
 
 To use live photo identification, health checks, planting ideas, plan reading, and *Ask Claude*, you need an Anthropic API key:
 
-1. Sign in to the [Anthropic Console](https://console.anthropic.com) and create an API key under **API keys**.
-2. **Set a monthly spending limit** in the Console under **Limits** / **Billing** before using the key in a browser, so usage can never exceed your budget.
+1. Sign in to the [Claude Console](https://platform.claude.com/settings/keys) and create an API key under **API keys**.
+2. **Set a monthly spending limit** in the Claude Console under **Limits** / **Billing** before using the key in a browser, so usage can never exceed your budget.
 3. Open Herbarium, click **Settings** in the header, paste your key, click **Save**, and click **Test key** to confirm it works.
 4. Choose your model in **Settings**: **Claude Sonnet 5.5** (default balance), **Claude Opus 5.5** (most accurate, costs most), or **Claude Haiku 5.5** (cheapest).
 

@@ -1,7 +1,10 @@
 # Personal garden data: never commit
 data/
 *-backup-*.json
-!samples/*.json
+
+# Local agent rules and planning files: keep locally, not in public repo
+AGENTS.md
+planning/
 
 # Local settings and editor files
 .env
