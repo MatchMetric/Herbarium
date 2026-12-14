@@ -367,7 +367,7 @@ function gridHTML() {
   const nPl = n => `<span class="mono muted">${n} ${n === 1 ? 'plant' : 'plants'}</span>`;
   const groups = topZones().map(z => ({z, own: list.filter(p => p.zoneId === z.id), subs: subZones(z.id).map(sz => ({z: sz, items: list.filter(p => p.zoneId === sz.id)})).filter(g => g.items.length)})).filter(g => g.own.length || g.subs.length);
   const loose = list.filter(p => !zoneOf(p.zoneId));
-  return groups.map(g => `<section class="zgroup"><h3><a href="#z-${esc(g.z.id)}">${esc(g.z.name)}</a>${aspectChip(g.z)}${nPl(g.own.length + g.subs.reduce((t, x) => t + x.items.length, 0))}</h3>${g.own.length ? `<div class="grid">${g.own.map(cardHTML).join('')}</div>` : ''}${g.subs.map(x => `<h4 class="subhead"><a href="#z-${esc(x.z.id)}">${esc(x.z.name)}</a>${nPl(x.items.length)}</h4><div class="grid">${x.items.map(cardHTML).join('')}</div>`).join('')}</section>`).join('')
+  return groups.map(g => `<section class="zgroup"><h3><a href="#z-${esc(g.z.id)}"><span class="mono muted">${esc(zoneNo(g.z))}</span> ${esc(g.z.name)}</a>${aspectChip(g.z)}${nPl(g.own.length + g.subs.reduce((t, x) => t + x.items.length, 0))}</h3>${g.own.length ? `<div class="grid">${g.own.map(cardHTML).join('')}</div>` : ''}${g.subs.map(x => `<h4 class="subhead"><a href="#z-${esc(x.z.id)}">${esc(zoneNo(x.z))} · ${esc(x.z.name)}</a>${nPl(x.items.length)}</h4><div class="grid">${x.items.map(cardHTML).join('')}</div>`).join('')}</section>`).join('')
     + (loose.length ? `<section class="zgroup"><h3><span>Not placed yet</span><span class="mono muted">${loose.length} ${loose.length === 1 ? 'plant' : 'plants'}</span></h3><div class="grid">${loose.map(cardHTML).join('')}</div></section>` : '');
 }
 function intakeHTML() {
@@ -411,7 +411,8 @@ function vPlant(p, isDraft) {
   const ro = p.example || !S.canWrite, h = latest(p), fl = p.flowering || {months:[]}, care = p.care || {}, size = p.size || {}, org = p.origin || {};
   const ph = photosOf(p), form = S.form[p.id] || {zoneId:p.zoneId || '', location:p.location || '', planted:p.planted || '', notes:p.notes || ''};
   const busy = S.busy[p.id] || '';
-  const chips = (zoneOf(p.zoneId) ? `<a class="chip" href="#z-${esc(p.zoneId)}">${esc(zoneName(p))}</a>` : '') + [p.kind, p.foliage, p.nativeStatus === 'australian native' ? 'Australian native' : p.nativeStatus === 'local native' ? 'Local native' : p.nativeStatus, care.difficulty ? care.difficulty + ' to grow' : ''].filter(Boolean)
+  const pz = zoneOf(p.zoneId);
+  const chips = (pz ? `<a class="chip" href="#z-${esc(p.zoneId)}">${esc(zoneNo(pz))} · ${esc(zoneName(p))}</a>` : '') + [p.kind, p.foliage, p.nativeStatus === 'australian native' ? 'Australian native' : p.nativeStatus === 'local native' ? 'Local native' : p.nativeStatus, care.difficulty ? care.difficulty + ' to grow' : ''].filter(Boolean)
     .map(c => `<span class="chip">${esc(c)}</span>`).join('') + (p.weed?.level === 'weed' ? '<span class="chip weed">Environmental weed</span>' : p.weed?.level === 'watch' ? '<span class="chip weed">Weed watch</span>' : '') + (p.example ? '<span class="chip eg">Example sheet</span>' : '');
   const careRows = [['Light',care.light],['Water',care.water],['Soil',care.soil],['Feeding',care.feeding],['Pruning',care.pruning],['Frost',care.frost]].filter(r => r[1]);
   const sizeRows = [['Height',size.height],['Spread',size.spread],['Habit',size.habit],['Growth',size.growth]].filter(r => r[1]);
@@ -432,7 +433,7 @@ function vPlant(p, isDraft) {
         <dl><dt>Sp.</dt><dd><i>${esc(p.botanicalName || p.commonName)}</i></dd>
         ${p.parentage ? `<dt>Par.</dt><dd><i>${esc(p.parentage)}</i></dd>` : ''}
         ${p.family ? `<dt>Fam.</dt><dd>${esc(p.family)}</dd>` : ''}
-        ${zoneName(p) || p.location ? `<dt>Loc.</dt><dd>${esc([zoneName(p), p.location].filter(Boolean).join(', '))}</dd>` : ''}
+        ${zoneName(p) || p.location ? `<dt>Loc.</dt><dd>${esc([pz ? zoneNo(pz) + ' · ' + zoneName(p) : '', p.location].filter(Boolean).join(', '))}</dd>` : ''}
         <dt>Coll.</dt><dd>${esc(fmtDate(p.createdAt))}</dd>
         <dt>Det.</dt><dd>${p.det === 'Gardener' ? 'by the gardener' : p.example ? 'example' : `Claude, ${p.confidence}% sure`}</dd></dl>
       </div>
@@ -559,9 +560,12 @@ function render() {
   $('#notices').innerHTML = (S.ready && S.local ? '<div class="banner">This view can’t save. Open the page in Claude, signed in, and your catalogue will be kept.</div>' : '') + (S.ready && !S.local && !S.canWrite ? '<div class="banner">You’re viewing this catalogue. Only its owner can add or change plants.</div>' : '');
   if (r.v === 'gardens') {
     if (S.gardens === null && !S.gardensLoading) loadGardenSummaries();
-  } else if (S.gardens !== null) {
-    S.gardens = null;
-    window.herbariumStorage?.revokeCoverURLs();
+  } else {
+    if (!S.libBackingUp && S.libStatus) S.libStatus = '';
+    if (S.gardens !== null) {
+      S.gardens = null;
+      window.herbariumStorage?.revokeCoverURLs();
+    }
   }
   const p = r.v === 'plant' ? findPlant(r.id) : null;
   $('#view').innerHTML = !S.loaded ? '<p class="empty">Opening the herbarium…</p>'
@@ -594,23 +598,137 @@ S.filter.group = true;
 let drag = null, pinMoved = false;
 const pct = v => { const n = Number(v); return Number.isFinite(n) ? Math.max(3, Math.min(97, Math.round(n))) : 50; };
 
+const SUB_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWX';
+const PLAN_SUB_KEY = 'herbarium.planSubMode';
+const isValidZoneNo = n => Number.isInteger(Number(n)) && Number(n) >= 1;
+const isValidLetter = ch => typeof ch === 'string' && ch.length === 1 && SUB_LETTERS.includes(ch);
+function readPlanSubMode() {
+  try {
+    const v = localStorage.getItem(PLAN_SUB_KEY);
+    return v === 'all' || v === 'none' || v === 'selected' ? v : 'selected';
+  } catch (_) { return 'selected'; }
+}
+function writePlanSubMode(m) {
+  try { localStorage.setItem(PLAN_SUB_KEY, m); } catch (_) {}
+}
+
 function zoneOf(id) { return id ? S.zones.find(z => z.id === id) || null : null; }
 function sortedZones() { return S.zones.slice().sort((a, b) => (a.order || 0) - (b.order || 0) || str(a.name).localeCompare(str(b.name))); }
 function parentOf(z) { return z && z.parentId && z.parentId !== z.id ? zoneOf(z.parentId) : null; }
-function topZones() { return sortedZones().filter(z => !parentOf(z)); }
-function subZones(id) { return sortedZones().filter(z => z.parentId === id && z.id !== id); }
+function topZones() {
+  return S.zones.filter(z => !parentOf(z)).slice().sort((a, b) =>
+    (isValidZoneNo(a.no) ? Number(a.no) : 1e9) - (isValidZoneNo(b.no) ? Number(b.no) : 1e9)
+    || (a.order || 0) - (b.order || 0)
+    || str(a.name).localeCompare(str(b.name)));
+}
+function subZones(id) {
+  return S.zones.filter(z => z.parentId === id && z.id !== id).slice().sort((a, b) =>
+    (isValidLetter(a.letter) ? a.letter : 'ZZ').localeCompare(isValidLetter(b.letter) ? b.letter : 'ZZ')
+    || (a.order || 0) - (b.order || 0)
+    || str(a.name).localeCompare(str(b.name)));
+}
+function nextZoneNo(excludeId) {
+  const used = new Set(topZones().filter(z => z.id !== excludeId && isValidZoneNo(z.no)).map(z => Number(z.no)));
+  let n = 1;
+  while (used.has(n)) n++;
+  return n;
+}
+function nextSubLetter(parentId, excludeId) {
+  const used = new Set(subZones(parentId).filter(z => z.id !== excludeId && isValidLetter(z.letter)).map(z => z.letter));
+  for (const ch of SUB_LETTERS) if (!used.has(ch)) return ch;
+  return '';
+}
 function zoneTree() { return topZones().flatMap(z => [z, ...subZones(z.id)]); }
 function zoneLabel(z) { const p = parentOf(z); return p ? p.name + ' › ' + z.name : str(z?.name); }
 function zoneName(p) { const z = zoneOf(p?.zoneId); return z ? zoneLabel(z) : ''; }
 function zoneIdsUnder(id) { return [id, ...subZones(id).map(z => z.id)]; }
 function plantsIn(id, deep) { const ids = deep ? zoneIdsUnder(id) : [id]; return S.plants.filter(p => ids.includes(p.zoneId)); }
-function zoneNo(z) { const p = parentOf(z); return p ? zoneNo(p) + '.' + (subZones(p.id).findIndex(x => x.id === z.id) + 1) : String(topZones().findIndex(x => x.id === z.id) + 1); }
-function zoneOptions(value) { return zoneTree().map(z => `<option value="${esc(z.id)}" ${value === z.id ? 'selected' : ''}>${parentOf(z) ? '&nbsp;&nbsp;› ' : ''}${esc(z.name)}</option>`).join(''); }
+function zoneNo(z) {
+  if (!z) return '';
+  const p = parentOf(z);
+  if (p) {
+    const lt = isValidLetter(z.letter) ? z.letter : (SUB_LETTERS[subZones(p.id).findIndex(x => x.id === z.id)] || '');
+    return zoneNo(p) + lt;
+  }
+  return String(isValidZoneNo(z.no) ? Number(z.no) : (topZones().findIndex(x => x.id === z.id) + 1));
+}
+function zoneOptions(value) { return zoneTree().map(z => `<option value="${esc(z.id)}" ${value === z.id ? 'selected' : ''}>${parentOf(z) ? '&nbsp;&nbsp;› ' : ''}${esc(zoneNo(z))} ${esc(z.name)}</option>`).join(''); }
 function siblingNameTaken(name, parentId, selfId) { return S.zones.some(z => z.id !== selfId && (parentOf(z)?.id || '') === (parentId || '') && str(z.name).toLowerCase() === name.toLowerCase()); }
 function aspectOf(z) { const own = z?.aspect && z.aspect !== 'unknown' ? z.aspect : '', p = parentOf(z); return own || (p?.aspect && p.aspect !== 'unknown' ? p.aspect : ''); }
 function aspectChip(z) { const a = aspectOf(z); return a ? `<span class="chip">${esc(a)} aspect</span>` : ''; }
-function placeChip(p) { const z = zoneOf(p.zoneId); if (!z) return p.location || ''; return route().v === 'catalogue' && !S.filter.group ? zoneLabel(z) : z.name; }
+function placeChip(p) {
+  const z = zoneOf(p.zoneId);
+  if (!z) return p.location || '';
+  const code = zoneNo(z);
+  return route().v === 'catalogue' && !S.filter.group ? `${code} ${zoneLabel(z)}` : `${code} ${z.name}`;
+}
 const MAX_SUBS = 24;
+let zoneMigrated = false;
+async function migrateZoneLabels() {
+  if (!S.zones.length || !S.canWrite) return;
+  const ordered = sortedZones();
+  const byId = new Map(ordered.map(z => [z.id, z]));
+  const tops = [], byParent = new Map();
+  for (const z of ordered) {
+    if (z.parentId && z.parentId !== z.id && byId.has(z.parentId)) {
+      let list = byParent.get(z.parentId);
+      if (!list) { list = []; byParent.set(z.parentId, list); }
+      list.push(z);
+    } else {
+      tops.push(z);
+    }
+  }
+  const dirty = [];
+  const usedNos = new Set();
+  const assignedNo = new Map();
+  for (const z of tops) {
+    if (isValidZoneNo(z.no) && !usedNos.has(Number(z.no))) {
+      usedNos.add(Number(z.no));
+      assignedNo.set(z.id, Number(z.no));
+    }
+  }
+  for (const z of tops) {
+    let n = assignedNo.get(z.id);
+    if (!n) {
+      n = 1;
+      while (usedNos.has(n)) n++;
+      usedNos.add(n);
+    }
+    if (z.no !== n || 'letter' in z) {
+      const next = {...clone(z), id: z.id, no: n};
+      delete next.letter;
+      dirty.push(next);
+    }
+  }
+  for (const subs of byParent.values()) {
+    const used = new Set();
+    const assigned = new Map();
+    for (const z of subs) {
+      const lt = typeof z.letter === 'string' ? z.letter.trim().toUpperCase() : '';
+      if (isValidLetter(lt) && !used.has(lt)) {
+        used.add(lt);
+        assigned.set(z.id, lt);
+      }
+    }
+    for (const z of subs) {
+      let lt = assigned.get(z.id);
+      if (!lt) {
+        for (const ch of SUB_LETTERS) {
+          if (!used.has(ch)) { lt = ch; used.add(ch); break; }
+        }
+      }
+      if (z.letter !== lt || 'no' in z) {
+        const next = {...clone(z), id: z.id};
+        if (lt) next.letter = lt;
+        delete next.no;
+        dirty.push(next);
+      }
+    }
+  }
+  for (const next of dirty) {
+    try { await putDoc('zones', 'zones', next); } catch (_) {}
+  }
+}
 function guessAspect(name) { const s = str(name).toLowerCase(); return ASPECTS.find(a => a !== 'unknown' && s.includes(a)) || 'unknown'; }
 function zoneCtx(z) {
   const p = parentOf(z), c = z.conditions || {}, pc = p?.conditions || {};
@@ -632,7 +750,11 @@ function aspectSelect(id, bind, value, attrs) {
   return `<select id="${id}" data-bind="${bind}" ${attrs || ''}>${ASPECT_LIST.map(a => `<option value="${a}" ${(value || 'unknown') === a ? 'selected' : ''}>${a === 'unknown' ? 'Aspect not sure' : a[0].toUpperCase() + a.slice(1)}</option>`).join('')}</select>`;
 }
 function pinsHTML(list, kind) {
-  return list.map(z => `<button class="pin${z.cls ? ' ' + z.cls : ''}" type="button" data-pin="${kind}:${esc(z.key)}" data-act="pin-open" style="left:${pct(z.x)}%;top:${pct(z.y)}%" aria-label="Zone ${z.n}, ${esc(z.name)}">${z.n}</button>`).join('');
+  return list.map(z => {
+    const cls = (z.sub ? ' sub' : '') + (z.cls ? ' ' + z.cls : '');
+    const lbl = `${z.sub ? 'Sub-area' : 'Zone'} ${z.n}, ${z.name}`;
+    return `<button class="pin${cls}" type="button" data-pin="${kind}:${esc(z.key)}" data-act="pin-open" style="left:${pct(z.x)}%;top:${pct(z.y)}%" aria-label="${esc(lbl)}">${z.sub ? `<span class="pin-dot">${esc(z.n)}</span>` : esc(z.n)}</button>`;
+  }).join('');
 }
 
 function planPrompt(note) {
@@ -676,7 +798,7 @@ function planPanelHTML() {
   return `<div class="drop" data-drop="plan"><button class="btn" type="button" data-act="pick" data-which="plan">Choose or take a photo of the plan</button><small>${pi.reading ? 'Reading the photo…' : 'A hand sketch works: draw the block and the house, mark north, and label the areas.'}</small></div>`;
 }
 function savedPlanHTML(zs) {
-  const all = zs.map((z, i) => ({key:z.id, n:i + 1, x:z.x, y:z.y, name:z.name, on: typeof z.x === 'number' && typeof z.y === 'number'}));
+  const all = zs.map(z => ({key:z.id, n:zoneNo(z), x:z.x, y:z.y, name:z.name, on: typeof z.x === 'number' && typeof z.y === 'number'}));
   const off = all.filter(z => !z.on);
   const pFull = S.plan.photo?.id ? photoURL(S.plan.photo.id) : '';
   const pImg = S.plan.thumb || pFull ? imgTag(S.plan.thumb || '', pFull, 'Site plan of the garden') : '<div class="nophoto">Site plan photo unavailable</div>';
@@ -722,10 +844,18 @@ function vZone(z) {
   const groups = subs.map(sz => ({z: sz, items: plantsIn(sz.id).sort(byName)})).filter(g => g.items.length);
   const full = subs.length >= MAX_SUBS;
   const plantsHTML = !ps.length ? `<p class="muted">No plants placed here yet. Choose this ${kind} when you add a plant, or place existing plants from the zones page.</p>`
-    : `${groups.map(g => `<h4 class="subhead"><a href="#z-${esc(g.z.id)}">${esc(g.z.name)}</a><span class="mono muted">${g.items.length} ${g.items.length === 1 ? 'plant' : 'plants'}</span></h4><div class="grid">${g.items.map(cardHTML).join('')}</div>`).join('')}
+    : `${groups.map(g => `<h4 class="subhead"><a href="#z-${esc(g.z.id)}">${esc(zoneNo(g.z))} · ${esc(g.z.name)}</a><span class="mono muted">${g.items.length} ${g.items.length === 1 ? 'plant' : 'plants'}</span></h4><div class="grid">${g.items.map(cardHTML).join('')}</div>`).join('')}
       ${own.length ? `${subs.length ? `<h4 class="subhead"><span>Not in a sub-area yet</span><span class="mono muted">${own.length} ${own.length === 1 ? 'plant' : 'plants'}</span></h4>` : ''}<div class="grid">${own.map(cardHTML).join('')}</div>` : ''}
-      ${subs.length && own.length && !ro ? `<ul class="assign" style="margin-top:16px">${own.map(p => `<li><span><a href="#p-${esc(p.id)}">${esc(p.commonName)}</a> <span class="binomial">${esc(p.botanicalName)}</span></span><select aria-label="Sub-area for ${esc(p.commonName)}" data-bind="assign" data-id="${esc(p.id)}"><option value="">Move to a sub-area</option>${subs.map(sz => `<option value="${esc(sz.id)}">${esc(sz.name)}</option>`).join('')}</select></li>`).join('')}</ul>` : ''}
+      ${subs.length && own.length && !ro ? `<ul class="assign" style="margin-top:16px">${own.map(p => `<li><span><a href="#p-${esc(p.id)}">${esc(p.commonName)}</a> <span class="binomial">${esc(p.botanicalName)}</span></span><select aria-label="Sub-area for ${esc(p.commonName)}" data-bind="assign" data-id="${esc(p.id)}"><option value="">Move to a sub-area</option>${subs.map(sz => `<option value="${esc(sz.id)}">${esc(zoneNo(sz))} ${esc(sz.name)}</option>`).join('')}</select></li>`).join('')}</ul>` : ''}
       ${gaps.length && gaps.length < 12 ? `<p class="muted" style="margin-top:14px;font-size:var(--t-sm)">Nothing is recorded in flower here in ${esc(gaps.join(', '))}.</p>` : ''}`;
+  const hasPos = typeof z.x === 'number' && typeof z.y === 'number';
+  const planImgUrl = S.plan ? (photoURL(S.plan.photo?.id) || S.plan.thumb || '') : '';
+  const planCropHTML = par && S.plan && hasPos && planImgUrl ? (() => {
+    const cx = pct(z.x), cy = pct(z.y);
+    const leftPct = Math.max(-140, Math.min(0, 50 - cx * 2.4)).toFixed(1);
+    const topShift = Math.max(18, Math.min(82, cy)).toFixed(1);
+    return `<div class="plan-crop-wrap"><div class="plan-crop" role="button" tabindex="0" data-act="sub-mark" data-id="${esc(z.id)}" aria-label="Open ${esc(n)} ${esc(z.name)} on the plan"><div class="plan-crop-inner" style="width:240%;left:${leftPct}%;top:50%;transform:translateY(-${topShift}%)"><img src="${esc(planImgUrl)}" alt="Position of ${esc(z.name)} on the site plan"><span class="pin sub" style="left:${cx}%;top:${cy}%"><span class="pin-dot">${esc(n)}</span></span></div></div></div>`;
+  })() : '';
   return `<a class="back" href="#${par ? 'z-' + esc(par.id) : 'zones'}">← Back to ${par ? esc(par.name) : 'the zones'}</a>
   <article class="sheet">
     <div class="side">
@@ -735,7 +865,8 @@ function vZone(z) {
         <dl><dt>Name</dt><dd>${esc(z.name)}</dd>${par ? `<dt>Part of</dt><dd>${esc(par.name)}</dd>` : ''}${aspectOf(z) ? `<dt>Asp.</dt><dd>${esc(aspectOf(z))}</dd>` : ''}<dt>Plants</dt><dd>${ps.length}</dd>${subs.length ? `<dt>Sub-areas</dt><dd>${subs.length}</dd>` : ''}${c.date ? `<dt>Read</dt><dd>${esc(fmtDate(c.date))}</dd>` : ''}</dl></div>
     </div>
     <div>
-      <div class="title"><h2>${esc(z.name)}</h2><div class="chips">${par ? `<a class="chip" href="#z-${esc(par.id)}">Part of ${esc(par.name)}</a>` : ''}${aspectChip(z)}<span class="chip">${count}</span>${subs.length ? `<span class="chip">${subs.length} ${subs.length === 1 ? 'sub-area' : 'sub-areas'}</span>` : ''}</div></div>
+      <div class="title"><h2>${esc(z.name)}</h2><div class="chips">${par ? `<a class="chip" href="#z-${esc(par.id)}">Part of ${esc(par.name)}</a>` : ''}${aspectChip(z)}<span class="chip">${count}</span>${subs.length ? `<span class="chip">${subs.length} ${subs.length === 1 ? 'sub-area' : 'sub-areas'}</span>` : ''}</div>${par && S.plan && !ro ? `<p style="margin-top:10px"><button class="btn ghost sm" type="button" data-act="sub-mark" data-id="${esc(z.id)}">${hasPos ? 'Move on the plan' : 'Mark it on the plan'}</button></p>` : ''}</div>
+      ${planCropHTML}
       ${z.where ? `<p class="lede">${esc(z.where)}</p>` : ''}
       <section class="sec"><h3><span>Conditions</span>${!ro ? `<button class="btn ghost sm" type="button" data-act="pick" data-which="zone" ${busy || !canPhoto() ? 'disabled' : ''}>${busy === 'photos' ? 'Reading the photos…' : 'Add photos of this ' + kind}</button>` : ''}</h3>
         ${borrowed && rows.length ? `<p class="muted" style="margin-bottom:12px">These are the conditions recorded for ${esc(par.name)}. Add photos of this sub-area and it gets its own.</p>` : ''}
@@ -810,13 +941,22 @@ async function savePlan() {
     for (const pz of d.zones) {
       const name = str(pz.name).slice(0, 40); if (!name) continue;
       const old = topZones().find(z => str(z.name).toLowerCase() === name.toLowerCase());
-      const z = old ? {...clone(old), id: old.id} : {id: uid('z'), createdAt: todayISO(), order: ++order, notes: '', photos: [], conditions: {}};
+      const z = old ? {...clone(old), id: old.id} : {id: uid('z'), no: nextZoneNo(), createdAt: todayISO(), order: ++order, notes: '', photos: [], conditions: {}};
+      if (!isValidZoneNo(z.no)) z.no = nextZoneNo(z.id);
       Object.assign(z, {name, where: pz.where, aspect: pz.aspect, sun: pz.sun, x: pz.x, y: pz.y});
       kept.add(z.id);
       await putDoc('zones', 'zones', z);
     }
-    for (const old of S.zones.filter(z => !kept.has(z.id) && typeof z.x === 'number')) { const z = {...clone(old), id: old.id}; delete z.x; delete z.y; await putDoc('zones', 'zones', z); }
-    S.planDraft = null; S.planIntake = freshPlan(); toast('Zones saved.');
+    let clearedSubs = 0;
+    for (const old of S.zones.filter(z => !kept.has(z.id) && (typeof z.x === 'number' || typeof z.y === 'number'))) {
+      const isSub = !!parentOf(old);
+      const z = {...clone(old), id: old.id};
+      delete z.x; delete z.y;
+      await putDoc('zones', 'zones', z);
+      if (isSub) clearedSubs++;
+    }
+    S.planDraft = null; S.planIntake = freshPlan();
+    toast(clearedSubs ? 'Sub-area markers were cleared. Place them again on the new plan.' : 'Zones saved.');
   } catch (e) { writeFail(e); }
   S.saving = false; render();
 }
@@ -834,7 +974,8 @@ async function movePin(ref, x, y) {
 }
 function blankZone(name, order, par) {
   const z = {id: uid('z'), name, where: '', aspect: par ? 'unknown' : guessAspect(name), sun: '', notes: '', photos: [], conditions: {}, order, createdAt: todayISO()};
-  if (par) z.parentId = par.id;
+  if (par) { z.parentId = par.id; z.letter = nextSubLetter(par.id); }
+  else z.no = nextZoneNo();
   return z;
 }
 async function addZone(name, parentId) {
@@ -870,7 +1011,15 @@ async function saveZone() {
   if (par && par.id !== was?.id && subZones(par.id).length >= MAX_SUBS) { toast(par.name + ' already holds ' + MAX_SUBS + ' sub-areas.'); return; }
   if (siblingNameTaken(name, par?.id || '', z.id)) { toast(par ? par.name + ' already has a sub-area called ' + name + '.' : 'There is already a zone called ' + name + '.'); return; }
   const next = {...clone(z), id: z.id, name, aspect: f.aspect || 'unknown', notes: str(f.notes)};
-  if (par) { next.parentId = par.id; delete next.x; delete next.y; } else delete next.parentId;
+  if (par) {
+    next.parentId = par.id;
+    delete next.no;
+    if (!was || was.id !== par.id || !isValidLetter(next.letter)) next.letter = nextSubLetter(par.id, z.id);
+  } else {
+    delete next.parentId;
+    delete next.letter;
+    if (!isValidZoneNo(next.no)) next.no = nextZoneNo(z.id);
+  }
   try { await putDoc('zones', 'zones', next); delete S.zform[z.id]; toast(par ? 'Sub-area saved.' : 'Zone saved.'); } catch (e) { writeFail(e); }
   render();
 }
@@ -944,12 +1093,19 @@ document.addEventListener('pointercancel', endDrag);
 S.viewer = null;
 function viewerPins() {
   const v = S.viewer;
-  if (v.kind === 'draft') return arr(S.planDraft?.zones).map((z, i) => ({key:String(i), n:i + 1, x:z.x, y:z.y, name:z.name, on:true}));
-  return topZones().map((z, i) => ({key:z.id, n:i + 1, x:z.x, y:z.y, name:z.name, on: typeof z.x === 'number' && typeof z.y === 'number'}));
+  if (v.kind === 'draft') return arr(S.planDraft?.zones).map((z, i) => ({key:String(i), n:String(i + 1), sub:false, parentId:'', x:z.x, y:z.y, name:z.name, on:true}));
+  const out = [];
+  for (const z of topZones()) {
+    out.push({key:z.id, n:zoneNo(z), sub:false, parentId:'', x:z.x, y:z.y, name:z.name, on: typeof z.x === 'number' && typeof z.y === 'number'});
+    for (const sz of subZones(z.id)) {
+      out.push({key:sz.id, n:zoneNo(sz), sub:true, parentId:z.id, x:sz.x, y:sz.y, name:sz.name, on: typeof sz.x === 'number' && typeof sz.y === 'number'});
+    }
+  }
+  return out;
 }
 function openViewer(kind, sel, moving) {
   if (kind === 'draft' ? !S.planDraft : !S.plan) return;
-  S.viewer = {kind, sel: sel || null, moving: !!moving, zoom: Math.min(4, Math.max(1, Math.round(900 / Math.min(window.innerWidth || 900, 1100) * 2) / 2)), ratio: 0, recentre: null};
+  S.viewer = {kind, sel: sel || null, moving: !!moving, subMode: readPlanSubMode(), zoom: Math.min(4, Math.max(1, Math.round(900 / Math.min(window.innerWidth || 900, 1100) * 2) / 2)), ratio: 0, recentre: null};
   renderViewer();
 }
 function renderViewer() {
@@ -958,15 +1114,23 @@ function renderViewer() {
   if (!has) { S.viewer = null; if (dlg.open) dlg.close(); return; }
   const pins = viewerPins(), sel = pins.find(p => p.key === v.sel) || null;
   if (!sel) { v.sel = null; v.moving = false; }
+  const selTopId = sel ? (sel.sub ? sel.parentId : sel.key) : null;
+  const showSub = p => v.subMode === 'all' || (v.subMode === 'selected' && !!selTopId && p.parentId === selTopId) || (!!sel && p.key === sel.key);
+  const shownPins = pins.filter(p => p.on && (!p.sub || showSub(p)));
+  const shownChips = pins.filter(p => !p.sub || showSub(p));
   const old = $('.pv-stage', dlg), sl = old ? old.scrollLeft : 0, st = old ? old.scrollTop : 0;
   const pFull = S.plan?.photo?.id ? photoURL(S.plan.photo.id) : '';
   const img = v.kind === 'draft' ? `<img src="${esc(S.planDraft.item.url)}" alt="Your site plan">` : (S.plan.thumb || pFull ? imgTag(S.plan.thumb || '', pFull, 'Site plan of the garden') : '<div class="nophoto">Site plan photo unavailable</div>');
+  const subCtl = v.kind === 'zone'
+    ? `<span class="pv-subctl"><span class="pv-sublbl">Sub-areas</span><span class="pv-seg" role="group" aria-label="Sub-areas on the plan"><button type="button" data-act="pv-submode" data-mode="selected" aria-pressed="${v.subMode === 'selected'}">Selected zone</button><button type="button" data-act="pv-submode" data-mode="all" aria-pressed="${v.subMode === 'all'}">All</button><button type="button" data-act="pv-submode" data-mode="none" aria-pressed="${v.subMode === 'none'}">None</button></span></span>`
+    : '';
+  const selKind = sel?.sub ? 'sub-area' : 'zone';
   dlg.innerHTML = `<div class="pv">
-    <div class="pv-bar"><h2>The plan</h2><span class="row"><button class="btn ghost sm" type="button" data-act="pv-zoom" data-d="-1" aria-label="Zoom out" ${v.zoom <= 1 ? 'disabled' : ''}>−</button><span class="mono">${Math.round(v.zoom * 100)}%</span><button class="btn ghost sm" type="button" data-act="pv-zoom" data-d="1" aria-label="Zoom in" ${v.zoom >= 5 ? 'disabled' : ''}>+</button><button class="btn sm" type="button" data-act="pv-close">Done</button></span></div>
-    <div class="pv-stage"><div class="planwrap big${v.moving ? ' moving' : ''}" data-act="pv-place" style="width:${v.zoom * 100}%${v.ratio ? ';aspect-ratio:' + v.ratio : ''}">${img}${pinsHTML(pins.filter(p => p.on).map(p => ({...p, cls: sel ? (p.key === sel.key ? 'sel' : 'dim') : ''})), v.kind)}</div></div>
+    <div class="pv-bar"><h2>The plan</h2><span class="row">${subCtl}<button class="btn ghost sm" type="button" data-act="pv-zoom" data-d="-1" aria-label="Zoom out" ${v.zoom <= 1 ? 'disabled' : ''}>−</button><span class="mono">${Math.round(v.zoom * 100)}%</span><button class="btn ghost sm" type="button" data-act="pv-zoom" data-d="1" aria-label="Zoom in" ${v.zoom >= 5 ? 'disabled' : ''}>+</button><button class="btn sm" type="button" data-act="pv-close">Done</button></span></div>
+    <div class="pv-stage"><div class="planwrap big${v.moving ? ' moving' : ''}" data-act="pv-place" style="width:${v.zoom * 100}%${v.ratio ? ';aspect-ratio:' + v.ratio : ''}">${img}${pinsHTML(shownPins.map(p => ({...p, cls: sel ? (p.key === sel.key ? 'sel' : 'dim') : ''})), v.kind)}</div></div>
     <div class="pv-foot">
-      <div class="row">${sel ? `<strong>${sel.n} · ${esc(sel.name)}</strong>${v.moving ? '<span>Tap the plan where this zone belongs.</span><button class="btn ghost sm" type="button" data-act="pv-move">Cancel</button>' : `${v.kind === 'zone' ? '<button class="btn sm" type="button" data-act="pv-go">Open this zone</button>' : ''}${S.canWrite ? `<button class="btn ghost sm" type="button" data-act="pv-move">${sel.on ? 'Move its marker' : 'Put it on the plan'}</button>` : ''}`}` : `<span class="muted">Select a zone from the list${S.canWrite ? ', then open it or move its marker' : ' to open it'}. Zoom in to separate crowded numbers.</span>`}</div>
-      <div class="pv-chips">${pins.map(p => `<button class="chipbtn" type="button" data-act="pv-sel" data-key="${esc(p.key)}" aria-pressed="${!!sel && p.key === sel.key}">${p.n} ${esc(p.name)}</button>`).join('')}</div>
+      <div class="row">${sel ? `<strong>${esc(sel.n)} · ${esc(sel.name)}</strong>${v.moving ? `<span>Tap the plan where this ${selKind} belongs.</span><button class="btn ghost sm" type="button" data-act="pv-move">Cancel</button>` : `${v.kind === 'zone' ? `<button class="btn sm" type="button" data-act="pv-go">Open this ${selKind}</button>` : ''}${S.canWrite ? `<button class="btn ghost sm" type="button" data-act="pv-move">${sel.on ? 'Move its marker' : 'Put it on the plan'}</button>` : ''}`}` : `<span class="muted">Select a zone from the list${S.canWrite ? ', then open it or move its marker' : ' to open it'}. Zoom in to separate crowded numbers.</span>`}</div>
+      <div class="pv-chips">${shownChips.map(p => `<button class="chipbtn${p.sub ? ' sub-chip' : ''}" type="button" data-act="pv-sel" data-key="${esc(p.key)}" aria-pressed="${!!sel && p.key === sel.key}">${esc(p.n)} ${esc(p.name)}</button>`).join('')}</div>
     </div></div>`;
   const stage = $('.pv-stage', dlg), im = $('.planwrap img', stage);
   if (im && !v.ratio) im.addEventListener('load', () => { if (S.viewer === v && im.naturalWidth && im.naturalHeight) v.ratio = im.naturalWidth / im.naturalHeight; });
@@ -1605,6 +1769,8 @@ const ACT = {
   'pv-open': t => openViewer(t.dataset.kind),
   'pv-close': () => { S.viewer = null; renderViewer(); render(); },
   'pv-sel': t => { const v = S.viewer; if (!v) return; v.sel = v.sel === t.dataset.key ? null : t.dataset.key; v.moving = false; renderViewer(); $('#plan-dlg .pin.sel')?.scrollIntoView({block: 'center', inline: 'center'}); },
+  'pv-submode': t => { const v = S.viewer; if (!v) return; const m = t.dataset.mode; if (m !== 'selected' && m !== 'all' && m !== 'none') return; v.subMode = m; writePlanSubMode(m); if (m === 'none' && v.sel && parentOf(zoneOf(v.sel))) { v.sel = parentOf(zoneOf(v.sel)).id; v.moving = false; } renderViewer(); },
+  'sub-mark': t => { const z = zoneOf(t.dataset.id); if (!z || !S.plan) return; const placed = typeof z.x === 'number' && typeof z.y === 'number'; openViewer('zone', z.id, !placed); if (placed) $('#plan-dlg .pin.sel')?.scrollIntoView({block: 'center', inline: 'center'}); },
   'pv-zoom': t => { const v = S.viewer, st = $('#plan-dlg .pv-stage'); if (!v) return; if (st && st.scrollWidth && st.scrollHeight) v.recentre = {x: (st.scrollLeft + st.clientWidth / 2) / st.scrollWidth, y: (st.scrollTop + st.clientHeight / 2) / st.scrollHeight}; v.zoom = Math.min(5, Math.max(1, v.zoom + (+t.dataset.d) * 0.5)); renderViewer(); },
   'pv-move': () => { const v = S.viewer; if (!v || v.sel == null || !S.canWrite) return; v.moving = !v.moving; renderViewer(); },
   'pv-go': () => { const key = S.viewer?.sel; if (!key) return; S.viewer = null; renderViewer(); location.hash = 'z-' + key; },
@@ -1763,7 +1929,11 @@ async function init() {
   db.collection('plants').onSnapshot(snap => { S.plants = snap.docs.map(d => ({...d.data(), id: d.id})); const cached = !!snap.metadata?.fromCache; if (!cached || S.plants.length) S.loaded = true; if (!cached) { S.slow = false; clearTimeout(slow); } softRender(); },
     () => { S.loaded = true; clearTimeout(slow); toast('The catalogue stopped updating. Reopen the page to reconnect.'); softRender(); });
   db.collection('beds').onSnapshot(snap => { S.beds = snap.docs.map(d => ({...d.data(), id: d.id})); softRender(); }, () => {});
-  db.collection('zones').onSnapshot(snap => { S.zones = snap.docs.map(d => ({...d.data(), id: d.id})); softRender(); }, () => {});
+  db.collection('zones').onSnapshot(snap => {
+    S.zones = snap.docs.map(d => ({...d.data(), id: d.id}));
+    if (!zoneMigrated) { zoneMigrated = true; migrateZoneLabels(); }
+    softRender();
+  }, () => {});
   db.doc('meta/plan').onSnapshot(snap => { S.plan = snap.exists ? {...snap.data()} : null; softRender(); }, () => {});
   db.doc('meta/garden').onSnapshot(snap => { if (snap.exists) { const g = snap.data(); S.garden = {...S.garden, name: str(g.name), place: str(g.place), climate: str(g.climate)}; softRender(); } }, () => {});
   render();

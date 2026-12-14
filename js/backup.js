@@ -152,18 +152,41 @@ function parseBackupText(text) {
 function migrateSubAreaLetters(zones) {
   const byId = new Map(zones.map(z => [z.id, z]));
   const sorted = zones.slice().sort((a, b) => (a.order || 0) - (b.order || 0) || str(a.name).localeCompare(str(b.name)));
+  const tops = [];
   const byParent = new Map();
 
   for (const z of sorted) {
     if (z.parentId && z.parentId !== z.id && byId.has(z.parentId)) {
+      delete z.no;
       let list = byParent.get(z.parentId);
       if (!list) { list = []; byParent.set(z.parentId, list); }
       list.push(z);
     } else {
       delete z.letter;
+      tops.push(z);
     }
   }
 
+  // Assign stable positive integer `no` to main zones.
+  const usedNos = new Set();
+  for (const z of tops) {
+    const n = Number(z.no);
+    if (Number.isInteger(n) && n >= 1 && !usedNos.has(n)) {
+      z.no = n;
+      usedNos.add(n);
+    } else {
+      delete z.no;
+    }
+  }
+  for (const z of tops) {
+    if (z.no) continue;
+    let n = 1;
+    while (usedNos.has(n)) n++;
+    z.no = n;
+    usedNos.add(n);
+  }
+
+  // Assign stable A-X `letter` to each parent's sub-areas.
   for (const subs of byParent.values()) {
     const used = new Set();
     for (const z of subs) {
